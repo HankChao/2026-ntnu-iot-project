@@ -13,23 +13,20 @@ import type { WeatherField, WeatherRow } from './store';
 type Column = WeatherField | 'time';
 
 // Normalized header (no spaces, no unit in parentheses) → field. Chinese titles and English codes.
+// 氣壓、風向、陣風、紫外線不存，那幾欄會被略過。
 const HEADER_FIELDS: Record<string, Column> = {
   觀測時間: 'time', obstime: 'time', 時間: 'time',
-  測站氣壓: 'pressure', stnpres: 'pressure',
   氣溫: 'temp', temperature: 'temp',
   相對溼度: 'hum', 相對濕度: 'hum', rh: 'hum',
   風速: 'wind_speed', ws: 'wind_speed',
-  風向: 'wind_dir', wd: 'wind_dir',
-  最大瞬間風: 'gust', 最大瞬間風速: 'gust', wsgust: 'gust',
   降水量: 'rain_1h_mm', precp: 'rain_1h_mm',
   日照時數: 'sunshine_1h_h', sunshine: 'sunshine_1h_h',
   全天空日射量: 'radiation_1h_mj', globlrad: 'radiation_1h_mj',
-  紫外線指數: 'uv', uvi: 'uv',
 };
 // Amounts where CODiS writes "T" (trace, < 0.1) — stored as 0. Everything else non-numeric is null.
 const TRACE_IS_ZERO = new Set<WeatherField>(['rain_1h_mm', 'sunshine_1h_h', 'radiation_1h_mj']);
 // Values that cannot be negative; a negative one is a CODiS missing-value code.
-const NON_NEGATIVE = new Set<WeatherField>(['hum', 'wind_speed', 'wind_dir', 'gust', 'pressure', 'rain_1h_mm', 'sunshine_1h_h', 'radiation_1h_mj', 'uv']);
+const NON_NEGATIVE = new Set<WeatherField>(['hum', 'wind_speed', 'rain_1h_mm', 'sunshine_1h_h', 'radiation_1h_mj']);
 
 export const normalizeHeader = (cell: string) =>
   cell.replace(/^﻿/, '').replace(/[（(].*?[)）]/g, '').replace(/\s+/g, '').toLowerCase();

@@ -1,7 +1,7 @@
 import { dbClient } from '../db/client';
 import type { ClothesRaw } from './validation';
 import {
-  attachOutdoor, configuredStationIds, OUTDOOR_LOOKBACK_MS, storedWeather, WEATHER_FIELDS, type OutdoorValues, type WeatherField,
+  attachOutdoor, OUTDOOR_LOOKBACK_MS, stationHistory, storedForHistory, WEATHER_FIELDS, type OutdoorValues, type StationSetting, type WeatherField,
 } from '../weather/store';
 
 export const clothesState = { schemaReady: false, lastError: null as string | null };
@@ -122,12 +122,11 @@ export function historyBucketSeconds(start: Date, end: Date, limit: number) {
 // hx711_g: weight in grams from the clip's HX711 calibration at that time (weight.ts); empty before
 // the first calibration. ads1115_ohm: fabric resistance from the clip's divider setting at that time;
 // empty when the clip had no setting yet or the fabric was beyond what the divider resolves (open).
-// out_*: the CWA station set by CWA_STATION / CWA_RAIN_STATION (weather_obs), latest observation at or
-// before the reading; blank when there is none recent enough (see OUTDOOR_MAX_AGE_MS).
+// out_*: the fixed CWA station (weather_stations) in force at the reading, latest observation at or
+// before it; blank when there is none recent enough (see OUTDOOR_MAX_AGE_MS).
 export const OUTDOOR_CSV_COLUMNS: Record<WeatherField, string> = {
-  temp: 'out_temp_c', hum: 'out_humi_pct', wind_speed: 'out_wind_ms', wind_dir: 'out_wind_dir_deg', gust: 'out_gust_ms',
-  pressure: 'out_pressure_hpa', rain_10min_mm: 'out_rain_10min_mm', rain_1h_mm: 'out_rain_1h_mm', rain_day_mm: 'out_rain_day_mm',
-  sunshine_h: 'out_sunshine_h', sunshine_1h_h: 'out_sunshine_1h_h', radiation_1h_mj: 'out_radiation_1h_mj', uv: 'out_uv',
+  temp: 'out_temp_c', hum: 'out_humi_pct', wind_speed: 'out_wind_ms', rain_1h_mm: 'out_rain_1h_mm', rain_day_mm: 'out_rain_day_mm',
+  sunshine_h: 'out_sunshine_h', sunshine_1h_h: 'out_sunshine_1h_h', radiation_1h_mj: 'out_radiation_1h_mj',
 };
 export const CSV_HEADER = 'time_taipei,timestamp_utc,hx711_raw,hx711_g,ads1115_raw,ads1115_ohm,touch_raw,air_temp_c,air_humi_pct,' +
   WEATHER_FIELDS.map((field) => OUTDOOR_CSV_COLUMNS[field]).join(',') + '\n';
@@ -212,7 +211,7 @@ export async function* clothesExportRows(start: Date, end: Date, pageSize = 5000
   const sql = database();
   if (!clipId) return;
   // Outdoor observations are a bonus like the air box: unreadable or not stored yet = blank cells.
-  const stationIds = await configuredStationIds().catch(() => [] as string[]);
+  const stations = await stationHistory().catch(() => [] as StationSetting[]);
   let after: { timestamp: Date | string; id: string } | null = null;
   while (true) {
     const rows: CsvRow[] = after
@@ -228,9 +227,9 @@ export async function* clothesExportRows(start: Date, end: Date, pageSize = 5000
       const first = new Date(rows[0].timestamp), last = new Date(rows[rows.length - 1].timestamp);
       attachAir(rows, await airReadings(airboxId, new Date(first.getTime() - AIR_MAX_AGE_MS), last));
     }
-    if (rows.length && stationIds.length) {
+    if (rows.length && stations.length) {
       const first = new Date(rows[0].timestamp), last = new Date(rows[rows.length - 1].timestamp);
-      const observations = await storedWeather(stationIds, new Date(first.getTime() - OUTDOOR_LOOKBACK_MS), last).catch(() => []);
+      const observations = await storedForHistory(stations, new Date(first.getTime() - OUTDOOR_LOOKBACK_MS), last).catch(() => []);
       attachOutdoor(rows, observations);
     }
     yield rows;

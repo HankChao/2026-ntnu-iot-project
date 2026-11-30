@@ -1,252 +1,123 @@
 import { Hono } from 'hono';
-import { apiKey, CWA_BASE, loadObservations, loadRainfall, num, type Observation, type RainObservation } from '../weather/cwa';
-import { configuredStationIds, storedWeather, weatherState } from '../weather/store';
-import { weatherPoller } from '../weather/poller';
+import { loadObservations, loadRainfall, type Observation, type RainObservation } from '../weather/cwa';
+import { loadTownshipForecast, TOWNSHIP_DATASETS } from '../weather/forecast';
+import { addStation, currentStation, stationHistory, storedForHistory, weatherState, type StationSetting } from '../weather/store';
+import { pollSoon, weatherPoller } from '../weather/poller';
+
+// ==============================================================================
+// 戶外天氣：全站一個固定測站（weather_stations），網頁上改，改了之後從那時起存新測站的資料。
+//   GET  /stations   選測站用的清單（氣象署現有的測站）
+//   GET  /station    目前測站與換站紀錄
+//   POST /station    換站 { station_id }
+//   GET  /current    固定測站的目前觀測＋所在行政區的鄉鎮預報
+//   GET  /stored     存下來的觀測（每筆用當時的測站）
+// ==============================================================================
 
 export const weatherRoute = new Hono();
 
-const FORECAST_DATASET = 'F-C0032-001';
-const FORECAST_TTL_MS = 30 * 60 * 1000;
+const round1 = (value: number | null | undefined) => (value == null ? null : Math.round(value * 10) / 10);
+const dbUnavailable = '資料庫無法讀取，氣象測站設定暫時不可用';
 
-export type { Observation };
+export interface StationOption { id: string; name: string; county: string; town: string; has_weather: boolean; has_sunshine: boolean; has_rain: boolean }
 
-export interface ForecastPeriod {
-  start: string;
-  end: string;
-  weather: string | null;
-  weather_code: number | null;
-  rain_probability: number | null;
-  min_temp: number | null;
-  max_temp: number | null;
-  comfort: string | null;
+/** Stations with a temperature, grouped by county / town for the picker. Pure. */
+export function stationOptions(observations: Observation[], gauges: RainObservation[]): StationOption[] {
+  const rainIds = new Set(gauges.map((gauge) => gauge.id));
+  return observations
+    .filter((item) => item.temp !== null && item.town)
+    .map((item) => ({
+      id: item.id, name: item.name, county: item.county, town: item.town,
+      has_weather: item.weather !== null, has_sunshine: item.sunshine_h !== null, has_rain: rainIds.has(item.id),
+    }))
+    .sort((a, b) => a.county.localeCompare(b.county, 'zh-Hant') || a.town.localeCompare(b.town, 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant'));
 }
 
-let forecastCache: { at: number; map: Map<string, ForecastPeriod[]> } | null = null;
-
-const round1 = (value: number | null) => (value === null ? null : Math.round(value * 10) / 10);
-const median = (values: number[]): number | null => {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
-};
-const mode = (values: string[]): string | null => {
-  if (!values.length) return null;
-  const counts = new Map<string, number>();
-  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]![0];
-};
-
-export function parseForecastLocation(location: any): ForecastPeriod[] {
-  const periods = new Map<string, ForecastPeriod>();
-  const fieldMap: Record<string, keyof ForecastPeriod> = {
-    Wx: 'weather', PoP: 'rain_probability', PoP12h: 'rain_probability', MinT: 'min_temp', MaxT: 'max_temp', CI: 'comfort',
-  };
-  for (const element of location?.weatherElement ?? []) {
-    const field = fieldMap[element?.elementName];
-    if (!field) continue;
-    for (const slot of element?.time ?? []) {
-      if (!slot?.startTime) continue;
-      const period = periods.get(slot.startTime) ?? {
-        start: slot.startTime, end: slot.endTime ?? '', weather: null, weather_code: null,
-        rain_probability: null, min_temp: null, max_temp: null, comfort: null,
-      };
-      const parameter = slot.parameter ?? {};
-      if (field === 'weather') {
-        period.weather = String(parameter.parameterName ?? '').trim() || null;
-        period.weather_code = num(parameter.parameterValue);
-      } else if (field === 'comfort') {
-        period.comfort = String(parameter.parameterName ?? '').trim() || null;
-      } else {
-        const value = num(parameter.parameterName);
-        if (field === 'rain_probability') period.rain_probability = value;
-        if (field === 'min_temp') period.min_temp = value;
-        if (field === 'max_temp') period.max_temp = value;
-      }
-      if (slot.endTime) period.end = slot.endTime;
-      periods.set(slot.startTime, period);
-    }
-  }
-  return [...periods.values()].sort((a, b) => a.start.localeCompare(b.start));
-}
-
-async function loadForecasts(): Promise<Map<string, ForecastPeriod[]>> {
-  if (forecastCache && Date.now() - forecastCache.at < FORECAST_TTL_MS) return forecastCache.map;
-  const key = apiKey();
-  try {
-    const params = new URLSearchParams({ Authorization: key, format: 'JSON' });
-    const response = await fetch(`${CWA_BASE}/${FORECAST_DATASET}?${params}`, { signal: AbortSignal.timeout(15000) });
-    if (!response.ok) throw new Error(`氣象署 ${FORECAST_DATASET} HTTP ${response.status}`);
-    const json: any = await response.json();
-    const map = new Map<string, ForecastPeriod[]>();
-    for (const location of json?.records?.location ?? []) {
-      const county = String(location?.locationName ?? '');
-      if (county) map.set(county, parseForecastLocation(location));
-    }
-    if (!map.size) throw new Error('氣象署沒有回傳預報');
-    forecastCache = { at: Date.now(), map };
-    return map;
-  } catch (error) {
-    if (forecastCache) return forecastCache.map;
-    throw error;
-  }
-}
-
-function windDirection(observations: Observation[]): number | null {
-  const samples = observations.filter((item) => item.wind_direction !== null);
-  if (!samples.length) return null;
-  let x = 0;
-  let y = 0;
-  for (const sample of samples) {
-    const radians = sample.wind_direction! * Math.PI / 180;
-    const weight = sample.wind_speed && sample.wind_speed > 0 ? sample.wind_speed : 1;
-    x += Math.sin(radians) * weight;
-    y += Math.cos(radians) * weight;
-  }
-  return Math.round((Math.atan2(x, y) * 180 / Math.PI + 360) % 360);
-}
-
-export function summarizeCounty(observations: Observation[], county: string) {
-  const selected = observations.filter((item) => item.county === county);
-  if (!selected.length) return null;
-  const values = (field: keyof Observation) => selected.map((item) => item[field]).filter((value): value is number => typeof value === 'number');
-  const observedAt = selected.map((item) => item.observed_at).filter(Boolean).sort().at(-1) ?? '';
+/** The station's current values, with the rain of the gauge of the same id. Pure. */
+export function currentValues(observation: Observation | undefined, gauge: RainObservation | undefined) {
+  if (!observation && !gauge) return null;
   return {
-    county,
-    observed_at: observedAt,
-    weather: mode(selected.map((item) => item.weather).filter((value): value is string => value !== null)),
-    temp: round1(median(values('temp'))),
-    hum: round1(median(values('hum'))),
-    rain_mm: round1(values('rain_mm').length ? Math.max(...values('rain_mm')) : null),
-    wind_speed: round1(median(values('wind_speed'))),
-    wind_direction: windDirection(selected),
-    gust_speed: round1(values('gust_speed').length ? Math.max(...values('gust_speed')) : null),
-    pressure: round1(median(values('pressure'))),
-    stations: selected.length,
+    observed_at: observation?.observed_at ?? gauge?.observed_at ?? null,
+    weather: observation?.weather ?? null,
+    temp: round1(observation?.temp),
+    hum: round1(observation?.hum),
+    wind_speed: round1(observation?.wind_speed),
+    rain_1h_mm: round1(gauge?.rain_1h_mm),
+    rain_day_mm: round1(gauge?.rain_day_mm ?? observation?.rain_mm),
+    sunshine_h: round1(observation?.sunshine_h),
   };
-}
-
-export function selectDistrictObservation(observations: Observation[], county: string, district?: string) {
-  const countyObservations = observations.filter((item) => item.county === county && item.town && item.temp !== null);
-  if (!countyObservations.length) return null;
-
-  const defaultObservation = countyObservations.find((item) => item.name === defaultStation());
-  const selectedDistrict = district || defaultObservation?.town
-    || [...new Set(countyObservations.map((item) => item.town))].sort((a, b) => a.localeCompare(b, 'zh-Hant'))[0];
-  const selected = countyObservations
-    .filter((item) => item.town === selectedDistrict)
-    .sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.name.localeCompare(b.name, 'zh-Hant'))[0];
-  if (!selected) return null;
-
-  return {
-    county: selected.county,
-    district: selected.town,
-    station_id: selected.id,
-    station_name: selected.name,
-    observed_at: selected.observed_at,
-    weather: selected.weather,
-    temp: round1(selected.temp),
-    hum: round1(selected.hum),
-    rain_mm: round1(selected.rain_mm),
-    wind_speed: round1(selected.wind_speed),
-    wind_direction: selected.wind_direction === null ? null : Math.round(selected.wind_direction),
-    gust_speed: round1(selected.gust_speed),
-    pressure: round1(selected.pressure),
-    stations: 1,
-  };
-}
-
-const defaultStation = () => process.env.CWA_STATION || '臺北';
-const defaultCounty = (observations: Observation[]) => observations.find((item) => item.name === defaultStation())?.county;
-
-// rain_mm above is today's total since 00:00. Whether it is raining now comes from the rain gauges
-// (O-A0002-001): the last 10 minutes and the last hour. Null when the gauge data is unavailable.
-const NO_RAIN_NOW = { rain_10min_mm: null, rain_1h_mm: null } as const;
-const maxOf = (values: Array<number | null>) => {
-  const numbers = values.filter((value): value is number => value !== null);
-  return numbers.length ? round1(Math.max(...numbers)) : null;
-};
-
-export function rainForStation(gauges: RainObservation[], stationId: string) {
-  const gauge = gauges.find((item) => item.id === stationId);
-  return gauge ? { rain_10min_mm: round1(gauge.rain_10min_mm), rain_1h_mm: round1(gauge.rain_1h_mm) } : { ...NO_RAIN_NOW };
-}
-
-export function rainForCounty(gauges: RainObservation[], county: string) {
-  const selected = gauges.filter((item) => item.county === county);
-  if (!selected.length) return { ...NO_RAIN_NOW };
-  return { rain_10min_mm: maxOf(selected.map((item) => item.rain_10min_mm)), rain_1h_mm: maxOf(selected.map((item) => item.rain_1h_mm)) };
 }
 
 const gaugesOrNone = () => loadRainfall().catch(() => [] as RainObservation[]);
 
-async function countyCurrent(requested: string | undefined) {
-  const [observationMap, gauges] = await Promise.all([loadObservations(), gaugesOrNone()]);
-  const observations = [...observationMap.values()];
-  const county = requested || defaultCounty(observations);
-  if (!county) return null;
-  const summary = summarizeCounty(observations, county);
-  return summary && { ...summary, ...rainForCounty(gauges, county) };
-}
-
-async function districtCurrent(requestedCounty: string | undefined, requestedDistrict: string | undefined) {
-  const [observationMap, gauges] = await Promise.all([loadObservations(), gaugesOrNone()]);
-  const observations = [...observationMap.values()];
-  const county = requestedCounty || defaultCounty(observations);
-  if (!county) return null;
-  const selected = selectDistrictObservation(observations, county, requestedDistrict);
-  return selected && { ...selected, ...rainForStation(gauges, selected.station_id) };
-}
-
-async function countyDetail(requestedCounty: string | undefined, requestedDistrict: string | undefined) {
-  const [current, forecastMap] = await Promise.all([
-    districtCurrent(requestedCounty, requestedDistrict),
-    loadForecasts().catch(() => new Map<string, ForecastPeriod[]>()),
-  ]);
-  if (!current) return null;
-  return { current, forecast: forecastMap.get(current.county) ?? [], forecast_updated_at: forecastCache?.at ?? null };
-}
-
-weatherRoute.get('/counties', async (context) => {
+weatherRoute.get('/stations', async (context) => {
   try {
-    const all = [...(await loadObservations()).values()].filter((item) => item.temp !== null);
-    const counties = [...new Set(all.map((item) => item.county))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-    return context.json({ success: true, data: counties, default: defaultCounty(all) ?? counties[0] ?? null });
+    const [observations, gauges] = await Promise.all([loadObservations(), gaugesOrNone()]);
+    const options = stationOptions([...observations.values()], gauges).filter((item) => TOWNSHIP_DATASETS[item.county]);
+    return context.json({ success: true, data: options });
   } catch (error) {
     return context.json({ success: false, error: (error as Error).message }, 502);
   }
 });
 
-weatherRoute.get('/districts', async (context) => {
+weatherRoute.get('/station', async (context) => {
+  if (!weatherState.schemaReady) return context.json({ success: false, error: dbUnavailable }, 503);
   try {
-    const observations = [...(await loadObservations()).values()];
-    const county = context.req.query('county') || defaultCounty(observations);
-    if (!county) return context.json({ success: false, error: '找不到這個縣市' }, 404);
-    const matching = observations.filter((item) => item.county === county && item.town && item.temp !== null);
-    const districts = [...new Set(matching.map((item) => item.town))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-    if (!districts.length) return context.json({ success: false, error: '找不到這個縣市' }, 404);
-    const preferred = matching.find((item) => item.name === defaultStation())?.town;
-    return context.json({ success: true, data: districts, default: preferred && districts.includes(preferred) ? preferred : districts[0] });
-  } catch (error) {
-    return context.json({ success: false, error: (error as Error).message }, 502);
+    const history = await stationHistory();
+    return context.json({ success: true, current: history.at(-1) ?? null, history });
+  } catch {
+    return context.json({ success: false, error: dbUnavailable }, 503);
   }
 });
 
-weatherRoute.get('/outdoor', async (context) => {
+weatherRoute.post('/station', async (context) => {
+  let body: any;
+  try { body = await context.req.json(); } catch { return context.json({ success: false, error: '內容必須是 JSON' }, 400); }
+  const stationId = typeof body?.station_id === 'string' ? body.station_id.trim() : '';
+  if (!/^[0-9A-Z]{4,8}$/.test(stationId)) return context.json({ success: false, error: '測站代號格式錯誤' }, 400);
+  if (!weatherState.schemaReady) return context.json({ success: false, error: dbUnavailable }, 503);
+  let history: StationSetting[];
+  try { history = await stationHistory(); } catch { return context.json({ success: false, error: dbUnavailable }, 503); }
+  if (history.at(-1)?.station_id === stationId) return context.json({ success: false, error: '已經是這個測站' }, 409);
+  let observation: Observation | undefined;
   try {
-    const current = await countyCurrent(context.req.query('county'));
-    if (!current) return context.json({ success: false, error: '找不到這個縣市' }, 404);
-    return context.json({ success: true, data: current });
+    observation = (await loadObservations()).get(stationId);
   } catch (error) {
-    return context.json({ success: false, error: (error as Error).message }, 502);
+    return context.json({ success: false, error: `無法向氣象署確認測站：${(error as Error).message}` }, 502);
   }
+  if (!observation) return context.json({ success: false, error: '氣象署目前沒有這個測站的資料' }, 400);
+  try {
+    history = await addStation({ station_id: observation.id, station_name: observation.name, county: observation.county, town: observation.town });
+  } catch {
+    return context.json({ success: false, error: '資料庫無法寫入，測站沒有更改' }, 503);
+  }
+  pollSoon();
+  return context.json({ success: true, current: history.at(-1) ?? null, history }, 201);
 });
 
-weatherRoute.get('/detail', async (context) => {
+weatherRoute.get('/current', async (context) => {
+  if (!weatherState.schemaReady) return context.json({ success: false, error: dbUnavailable }, 503);
+  let station: StationSetting | null;
+  try { station = await currentStation(); } catch { return context.json({ success: false, error: dbUnavailable }, 503); }
+  if (!station) return context.json({ success: true, data: { station: null, current: null, forecast: [], forecast_error: null, forecast_updated_at: null } });
   try {
-    const detail = await countyDetail(context.req.query('county'), context.req.query('district'));
-    if (!detail) return context.json({ success: false, error: '找不到這個縣市或行政區' }, 404);
-    return context.json({ success: true, data: detail });
+    const [observations, gauges] = await Promise.all([loadObservations(), gaugesOrNone()]);
+    const observation = observations.get(station.station_id);
+    const gauge = gauges.find((item) => item.id === station.station_id);
+    const county = station.county ?? observation?.county ?? '';
+    const town = station.town ?? observation?.town ?? '';
+    let forecast: Awaited<ReturnType<typeof loadTownshipForecast>> | null = null;
+    let forecastError: string | null = null;
+    try { forecast = await loadTownshipForecast(county, town); } catch (error) { forecastError = (error as Error).message; }
+    return context.json({
+      success: true,
+      data: {
+        station: { ...station, county: county || null, town: town || null },
+        current: currentValues(observation, gauge),
+        forecast: forecast?.slots ?? [],
+        forecast_updated_at: forecast?.updatedAt ?? null,
+        forecast_error: forecastError,
+      },
+    });
   } catch (error) {
     return context.json({ success: false, error: (error as Error).message }, 502);
   }
@@ -255,7 +126,7 @@ weatherRoute.get('/detail', async (context) => {
 // ===== Stored observations (weather_obs) =====
 export const STORED_MAX_DAYS = 7;
 
-// What the poller has stored for the configured stations, in time order, and whether it is running.
+// What the poller has stored, in time order (each row from the station in force at its time), and whether it is running.
 weatherRoute.get('/stored', async (context) => {
   const now = new Date();
   const startText = context.req.query('start');
@@ -269,9 +140,9 @@ weatherRoute.get('/stored', async (context) => {
   const poller = { ...weatherPoller };
   if (!weatherState.schemaReady) return context.json({ success: false, error: '資料庫無法讀取，戶外觀測紀錄暫時不可用', poller }, 503);
   try {
-    const stationIds = await configuredStationIds();
-    const records = await storedWeather(stationIds, start, end);
-    return context.json({ success: true, start: start.toISOString(), end: end.toISOString(), station_ids: stationIds, records, poller });
+    const history = await stationHistory();
+    const records = await storedForHistory(history, start, end);
+    return context.json({ success: true, start: start.toISOString(), end: end.toISOString(), stations: history, records, poller });
   } catch {
     return context.json({ success: false, error: '資料庫無法讀取，戶外觀測紀錄暫時不可用', poller }, 503);
   }

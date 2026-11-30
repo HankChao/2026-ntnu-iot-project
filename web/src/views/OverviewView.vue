@@ -75,12 +75,6 @@
               <div class="weather">
                 <svg width="28" height="28" viewBox="0 0 56 56" fill="none" aria-hidden="true"><circle cx="28" cy="28" r="11" :stroke="palette.wa" stroke-width="4" /><path d="M28 6v6M28 44v6M6 28h6M44 28h6M12.4 12.4l4.2 4.2M39.4 39.4l4.2 4.2M12.4 43.6l4.2-4.2M39.4 16.6l4.2-4.2" :stroke="palette.wa" stroke-width="4" stroke-linecap="round" /></svg>
                 <span class="ellipsis">{{ weatherText }}</span>
-                <select v-if="counties.length" v-model="county" class="weather-select" aria-label="戶外天氣縣市">
-                  <option v-for="name in counties" :key="name" :value="name">{{ name }}</option>
-                </select>
-                <select v-if="districts.length" v-model="district" class="weather-select" aria-label="戶外天氣行政區">
-                  <option v-for="name in districts" :key="name" :value="name">{{ name }}</option>
-                </select>
                 <router-link to="/weather" class="weather-detail">詳細</router-link>
               </div>
               <div role="status" aria-live="polite" class="alert-slot">
@@ -134,12 +128,6 @@
             <div class="weather">
               <svg width="28" height="28" viewBox="0 0 56 56" fill="none" aria-hidden="true"><circle cx="28" cy="28" r="11" :stroke="palette.wa" stroke-width="4" /><path d="M28 6v6M28 44v6M6 28h6M44 28h6M12.4 12.4l4.2 4.2M39.4 39.4l4.2 4.2M12.4 43.6l4.2-4.2M39.4 16.6l4.2-4.2" :stroke="palette.wa" stroke-width="4" stroke-linecap="round" /></svg>
               <span class="ellipsis">{{ weatherText }}</span>
-              <select v-if="counties.length" v-model="county" class="weather-select" aria-label="戶外天氣縣市">
-                <option v-for="name in counties" :key="name" :value="name">{{ name }}</option>
-              </select>
-              <select v-if="districts.length" v-model="district" class="weather-select" aria-label="戶外天氣行政區">
-                <option v-for="name in districts" :key="name" :value="name">{{ name }}</option>
-              </select>
               <router-link to="/weather" class="weather-detail">詳細</router-link>
             </div>
           </div>
@@ -265,7 +253,7 @@ const { palette } = useTheme();
 const { air } = useClothesLive();
 const mock = useClothesMock();
 const { weather: demoWeather, busyGarmentIds, dryCount, garmentById, clipById } = mock;
-const { counties, county, districts, district, outdoor, loading: weatherLoading, error: weatherError } = useOutdoorWeather();
+const { station: weatherStation, current: outdoor, loaded: weatherLoaded, error: weatherError } = useOutdoorWeather();
 const MIN = 60000;
 
 const items = computed(() => mock.state.sessions.flatMap((session) => {
@@ -382,8 +370,10 @@ const airTiles = computed(() => [
 // Same layout either way: without the demo there is no prediction yet, so each row shows NONE.
 const weatherText = computed(() => {
   const value = outdoor.value;
-  if (value) return `戶外 ${value.temp == null ? '—' : `${value.temp}°C`} · ${value.hum == null ? '—' : `${Math.round(value.hum)}%RH`} · ${value.station_name}`;
-  if (weatherLoading.value) return '正在取得氣象署戶外天氣';
+  const station = weatherStation.value;
+  if (value && station) return `戶外 ${value.temp == null ? '—' : `${value.temp}°C`} · ${value.hum == null ? '—' : `${Math.round(value.hum)}%RH`} · ${station.station_name}`;
+  if (!weatherLoaded.value) return '正在取得氣象署戶外天氣';
+  if (!weatherError.value && !station) return '還沒設定氣象測站';
   return weatherError.value || '戶外天氣無數據';
 });
 const idleForecast = computed(() => (['聚酯纖維', '棉', '牛仔布'] as Material[]).map((material) => {
@@ -476,7 +466,6 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .big small { font-size: 1.125rem; color: var(--mu); }
 .weather { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--tx2); }
 .weather .ellipsis { flex: 1; min-width: 0; }
-.weather-select { max-width: 8rem; border: 1px solid var(--bd2); border-radius: 6px; background: var(--sf2); color: var(--tx); padding: 6px 8px; font: inherit; }
 .weather-detail { flex: 0 0 auto; color: var(--ac); font-size: 0.82rem; font-weight: 700; text-decoration: none; }
 .weather-detail:hover { text-decoration: underline; }
 .alert-slot { height: 92px; }

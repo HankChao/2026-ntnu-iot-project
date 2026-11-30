@@ -3,7 +3,7 @@
 //   docker compose exec -T app bun scripts/import-codis.ts --station 466920 --name 臺北 < 466920-2026-11.csv
 //   檔案的時間欄只有 1～24 時（單日檔）時，加 --date 2026-11-14
 //   先看解析結果、不寫入：加 --dry-run
-// --name 要和 CWA_STATION 一樣（或 CWA_STATION 填站號），CSV 匯出才會配到這些資料。
+// --station 要是網頁上設定的固定測站（或當時的測站），CSV 匯出和圖表才會配到這些資料。
 // 同一站同一時間已經有的資料會略過，重複匯入沒關係。
 import { dbClient } from '../src/db/client';
 import { parseCodisCsv } from '../src/weather/codis';

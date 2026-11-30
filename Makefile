@@ -69,7 +69,7 @@ sim: ## 送模擬衣夾資料（預設 60 筆，可用 make sim SIM_COUNT=10）�
 seed: ## 寫入示範資料（衣夾-02～06、衣物、晾衣紀錄，is_demo = true）；已經有就略過，需先啟動服務
 	$(COMPOSE) exec -T app bun scripts/seed-demo.ts
 
-weather-check: ## 用 .env 的 CWA_API_KEY 抓一次，印出設定測站解析後的值與原始欄位（不寫資料庫），需先啟動服務
+weather-check: ## 用 .env 的 CWA_API_KEY 抓一次，印出固定測站解析後的值、原始欄位與鄉鎮預報（不寫資料庫），需先啟動服務
 	$(COMPOSE) exec -T app bun scripts/check-weather.ts
 
 weather-import: ## 匯入 CODiS 逐時 CSV：make weather-import f=檔案.csv station=466920 name=臺北 [date=2026-11-14]

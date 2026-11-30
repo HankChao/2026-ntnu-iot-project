@@ -1,10 +1,11 @@
 // ==============================================================================
 // 中央氣象署 Open Data：觀測資料的抓取與解析，網頁（routes/weather.ts）和定時存檔（poller.ts）共用。
 //   O-A0001-001  自動氣象站，逐時
-//   O-A0003-001  署屬（有人）氣象站，每 10 分鐘，多了日照時數、紫外線指數
-//   O-A0002-001  自動雨量站，每 10 分鐘，有 10 分鐘、1 小時累積雨量
+//   O-A0003-001  署屬（有人）氣象站，每 10 分鐘，多了天氣文字、日照時數
+//   O-A0002-001  自動雨量站，每 10 分鐘，有 1 小時累積雨量
 // 注意：O-A0001／O-A0003 的 WeatherElement.Now.Precipitation 是「本日 0 時到現在」的累積雨量，
-// 不是目前的降雨強度；要看現在有沒有在下雨，用 O-A0002 的 Past10Min／Past1hr。
+// 不是目前的降雨強度；要看現在有沒有在下雨，用 O-A0002 的 Past1hr。
+// 只解析晾衣用得到的欄位；風向、氣壓、陣風、紫外線刻意不讀也不存。
 // ==============================================================================
 
 export const CWA_BASE = 'https://opendata.cwa.gov.tw/api/v1/rest/datastore';
@@ -14,26 +15,22 @@ export const RAIN_DATASET = 'O-A0002-001';
 const OBSERVATION_TTL_MS = 10 * 60 * 1000;
 
 export interface Observation {
+  dataset: string;
   id: string;
   name: string;
   county: string;
   town: string;
   observed_at: string;
+  /** 天氣文字（只有署屬站有），例如「晴」「晴有靄」；沒有時是 null */
   weather: string | null;
   temp: number | null;
   hum: number | null;
   /** 本日 0 時至今累積雨量（mm），不是現在的雨量 */
   rain_mm: number | null;
+  /** 10 分鐘平均風速 */
   wind_speed: number | null;
-  wind_direction: number | null;
-  gust_speed: number | null;
-  pressure: number | null;
-  /** O-A0003 才有：SunshineDuration 原值（小時） */
-  sunshine_h?: number | null;
-  /** O-A0003 才有 */
-  uv?: number | null;
-  dataset?: string;
-  raw?: unknown;
+  /** SunshineDuration：本日累計日照小時數（O-A0003 才有） */
+  sunshine_h: number | null;
 }
 
 export interface RainObservation {
@@ -44,9 +41,7 @@ export interface RainObservation {
   town: string;
   observed_at: string;
   rain_day_mm: number | null;
-  rain_10min_mm: number | null;
   rain_1h_mm: number | null;
-  raw?: unknown;
 }
 
 // CWA marks missing or faulty values with -99, -990, -998, -999 … (and sometimes text such as "X").
@@ -85,19 +80,14 @@ export function parseObservationStations(json: any, dataset: string): Observatio
     if (humidity !== null && humidity <= 1) humidity *= 100;
     const weatherText = text(element.Weather);
     return {
+      dataset,
       ...stationBase(station),
       weather: weatherText && weatherText !== '-99' ? weatherText : null,
       temp: num(element.AirTemperature),
       hum: humidity,
       rain_mm: num(pick(element, 'Now.Precipitation', 'Precipitation')),
       wind_speed: num(element.WindSpeed),
-      wind_direction: num(element.WindDirection),
-      gust_speed: num(pick(element, 'GustInfo.PeakGustSpeed', 'PeakGustSpeed')),
-      pressure: num(element.AirPressure),
       sunshine_h: num(element.SunshineDuration),
-      uv: num(element.UVIndex),
-      dataset,
-      raw: station,
     };
   }).filter((station) => station.id && station.name);
 }
@@ -107,12 +97,10 @@ export function parseRainfallStations(json: any, dataset = RAIN_DATASET): RainOb
   return stations.map((station) => {
     const rain = station?.RainfallElement ?? {};
     return {
-      ...stationBase(station),
       dataset,
+      ...stationBase(station),
       rain_day_mm: num(pick(rain, 'Now.Precipitation')),
-      rain_10min_mm: num(pick(rain, 'Past10Min.Precipitation', 'Past10min.Precipitation')),
       rain_1h_mm: num(pick(rain, 'Past1hr.Precipitation', 'Past1Hr.Precipitation')),
-      raw: station,
     };
   }).filter((station) => station.id && station.name);
 }
@@ -123,8 +111,8 @@ export function apiKey(): string {
   return key;
 }
 
-export async function fetchDataset(dataset: string, key = apiKey()): Promise<any> {
-  const params = new URLSearchParams({ Authorization: key, format: 'JSON' });
+export async function fetchDataset(dataset: string, key = apiKey(), extra: Record<string, string> = {}): Promise<any> {
+  const params = new URLSearchParams({ Authorization: key, format: 'JSON', ...extra });
   const response = await fetch(`${CWA_BASE}/${dataset}?${params}`, { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`氣象署 ${dataset} HTTP ${response.status}`);
   return response.json();
@@ -176,15 +164,4 @@ export async function loadRainfall({ fresh = false } = {}): Promise<RainObservat
     if (rainCache) return rainCache.stations;
     throw error;
   }
-}
-
-/** A station setting may be its id (466920) or its name (臺北). */
-export const matchesStation = (station: { id: string; name: string }, wanted: string) =>
-  station.id === wanted || station.name === wanted;
-
-/** The stations the poller stores and the CSV pairs with the clips. */
-export function configuredStations() {
-  const weather = process.env.CWA_STATION?.trim() || '臺北';
-  const rain = process.env.CWA_RAIN_STATION?.trim() || weather;
-  return { weather, rain };
 }

@@ -37,6 +37,7 @@ import { SENSORS, type AirReading, type Field, type Reading, type Sensor } from 
 import { formatAir, formatRaw, formatTime } from '../../utils/format';
 import { countToOhm, dividerAt, formatOhm, ohmMax, type Divider } from '../../utils/resistance';
 import { countToGram, formatGram, scaleAt, type Scale } from '../../utils/weight';
+import { timeAxis } from '../../utils/timeAxis';
 
 ChartJS.register(LinearScale, LogarithmicScale, PointElement, LineElement, Tooltip, Legend);
 
@@ -60,17 +61,7 @@ const props = withDefaults(defineProps<{
 const { palette } = useTheme();
 const selectable = computed(() => props.plugins.length > 0);
 
-const timeTick = (value: number) => {
-  const span = props.range.end.getTime() - props.range.start.getTime();
-  // Several days: dates only (ticks fall on Taipei midnight).
-  if (span > 3 * DAY) return new Date(value).toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric' });
-  const long = span > 6 * 60 * 60000;
-  return new Date(value).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false,
-    ...(long ? { month: 'numeric', day: 'numeric' } : {}), hour: '2-digit', minute: '2-digit', ...(long ? {} : { second: '2-digit' }) });
-};
-
 // ---------------------------------------------------------------- resistance in ohms
-const DAY = 24 * 60 * 60000;
 const hasDividers = computed(() => !!props.dividers?.length);
 const ohm = (key: Field) => key === 'ads1115_raw' && hasDividers.value;
 // The settings used inside the window on screen (not just the newest one), each with its own limit.
@@ -201,12 +192,6 @@ const envChartData = computed(() => {
   return { datasets: [series('temp'), series('humi')] };
 });
 
-// Round tick spacing (whole minutes/hours/days) so labels read 10:00, 12:00 … rather than 10:26.
-const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 720, 1440].map((m) => m * 60000);
-// Tick positions on a step from Taipei midnight, so day ticks land on 00:00 local time.
-const TAIPEI_OFFSET = 8 * 60 * 60000;
-const tickStep = (spanMs: number) => TICK_STEPS.find((step) => spanMs / step <= 7) ?? TICK_STEPS[TICK_STEPS.length - 1];
-
 // Fixed x range: the axis shows the whole requested window, even when data covers only part of it.
 const chartOptions = computed<ChartOptions<'line'>>(() => {
   const p = palette.value;
@@ -219,15 +204,7 @@ const chartOptions = computed<ChartOptions<'line'>>(() => {
       title: (items) => items.length && items[0].parsed.x != null ? formatTime(items[0].parsed.x) : '',
     } } },
     scales: {
-      x: { type: 'linear', min: start.getTime(), max: end.getTime(),
-        afterBuildTicks: (axis) => {
-          const step = tickStep(end.getTime() - start.getTime());
-          const first = Math.ceil((start.getTime() + TAIPEI_OFFSET) / step) * step - TAIPEI_OFFSET;
-          const ticks = [];
-          for (let t = first; t <= end.getTime() && ticks.length < 12; t += step) ticks.push({ value: t });
-          axis.ticks = ticks;
-        },
-        ticks: { color: p.mu, callback: (value) => timeTick(Number(value)) }, grid: { display: false }, border: { color: p.bd } },
+      x: timeAxis(start, end, p),
       y: { title: { display: true, text: '原始計數', color: p.mu }, ticks: { color: p.mu, precision: 0 }, grid: { color: p.grid }, border: { color: p.bd } },
     },
   };

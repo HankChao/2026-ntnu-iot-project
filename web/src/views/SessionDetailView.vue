@@ -53,6 +53,8 @@
           :stale-after-ms="history.staleAfterMs" :bucket-seconds="history.bucketSeconds" :air-device-id="history.airDeviceId"
           :dividers="detail.demo ? demoDividers(detail.clipId) : clip?.dividers"
           :scales="detail.demo ? demoScales(detail.clipId) : clip?.scales" />
+        <WeatherChart title="戶外天氣" :range="chartRange"
+          :note="detail.demo ? '戶外觀測是實際存下的氣象署資料（不是示範資料），範圍是這筆示範紀錄的時間。' : '戶外觀測是這次晾衣期間存下的氣象署資料。'" />
       </div>
 
       <aside class="side-col">
@@ -90,6 +92,7 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import RawCharts from '../components/clothes/RawCharts.vue';
+import WeatherChart from '../components/weather/WeatherChart.vue';
 import { demoDividers, demoHistory, demoScales } from '../utils/demoSensor';
 import { SHAPES } from '../constants/garments';
 import { HISTORY_MAX_MS, downloadRawCsv, fetchRawHistory, type RawHistory } from '../composables/useClothesData';

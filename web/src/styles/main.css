@@ -30,6 +30,7 @@
   --inv-tx: #0B0F14;
   --m1: #7FD9C4;
   --m3: #B9A6FF;
+  --temp: #FF8A73;  /* = PALETTE.temp in composables/useTheme.ts */
   --ok-soft: #0F2418;
   --ok-tx: #86EFAC;
   --ok-bd: #1E4D2F;
@@ -64,6 +65,7 @@
   --inv-tx: #FFFFFF;
   --m1: #1B8A73;
   --m3: #6A4FD0;
+  --temp: #C9573C;
   --ok-soft: #F0FDF4;
   --ok-tx: #166534;
   --ok-bd: #BBF7D0;

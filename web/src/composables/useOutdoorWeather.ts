@@ -1,150 +1,126 @@
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+// Outdoor weather of the site's one fixed CWA station (set on the weather page, stored on the server):
+// its current values and the 3-hour township forecast of its district. Module-level shared state,
+// refreshed every 10 minutes while a page using it is mounted.
+import { onMounted, onUnmounted, ref } from 'vue';
 import { apiFetch } from './useAuth';
 
-export interface OutdoorWeather {
-  county: string;
-  district: string;
-  station_id: string;
-  station_name: string;
-  observed_at: string;
+export interface WeatherStation { id?: string; station_id: string; station_name: string; county: string | null; town: string | null; since: string }
+
+export interface OutdoorNow {
+  observed_at: string | null;
+  /** O-A0003 weather text (e.g. 晴, 晴有靄); null for stations without it */
   weather: string | null;
   temp: number | null;
   hum: number | null;
-  /** 本日 0 時至今的累積雨量，不是現在的雨量 */
-  rain_mm: number | null;
-  /** 雨量站（O-A0002-001）最近 10 分鐘、1 小時的雨量；這個測站沒有雨量站資料時為 null */
-  rain_10min_mm: number | null;
-  rain_1h_mm: number | null;
+  /** 10-minute average */
   wind_speed: number | null;
-  wind_direction: number | null;
-  gust_speed: number | null;
-  pressure: number | null;
-  stations: number;
+  /** rain gauge of the same station id; null without one */
+  rain_1h_mm: number | null;
+  /** since 00:00 today, not whether it rains now */
+  rain_day_mm: number | null;
+  /** hours of sunshine so far today */
+  sunshine_h: number | null;
 }
 
-export interface ForecastPeriod {
+export interface ForecastSlot {
   start: string;
   end: string;
   weather: string | null;
   weather_code: number | null;
   rain_probability: number | null;
-  min_temp: number | null;
-  max_temp: number | null;
+  temp: number | null;
   comfort: string | null;
 }
 
-const counties = ref<string[]>([]);
-const county = ref('');
-const districts = ref<string[]>([]);
-const district = ref('');
-const outdoor = ref<OutdoorWeather | null>(null);
-const forecast = ref<ForecastPeriod[]>([]);
+export interface StationOption { id: string; name: string; county: string; town: string; has_weather: boolean; has_sunshine: boolean; has_rain: boolean }
+
+const station = ref<WeatherStation | null>(null);
+const current = ref<OutdoorNow | null>(null);
+const forecast = ref<ForecastSlot[]>([]);
+const forecastError = ref<string | null>(null);
 const forecastUpdatedAt = ref<number | null>(null);
+const loaded = ref(false);
 const loading = ref(false);
 const error = ref('');
 let consumers = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let latestRequest = 0;
 
-async function request(path: string) {
+async function request(path: string, init: RequestInit = {}, timeoutMs = 15000) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await apiFetch(path, { cache: 'no-store', signal: controller.signal });
+    const response = await apiFetch(path, { cache: 'no-store', signal: controller.signal, ...init });
     const data = await response.json().catch(() => null);
     if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
     return data;
+  } catch (err) {
+    throw (err as Error).name === 'AbortError' ? new Error('伺服器沒有回應') : err;
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function loadOutdoor() {
-  if (!county.value || !district.value) return;
+async function load() {
   const requestId = ++latestRequest;
   loading.value = true;
   try {
-    const params = new URLSearchParams({ county: county.value, district: district.value });
-    const data = await request(`/api/v1/weather/detail?${params}`);
+    const data = await request('/api/v1/weather/current');
     if (requestId !== latestRequest) return;
-    outdoor.value = data.data.current;
-    forecast.value = data.data.forecast;
-    forecastUpdatedAt.value = data.data.forecast_updated_at;
+    station.value = data.data.station;
+    current.value = data.data.current;
+    forecast.value = data.data.forecast ?? [];
+    forecastError.value = data.data.forecast_error ?? null;
+    forecastUpdatedAt.value = data.data.forecast_updated_at ?? null;
     error.value = '';
-  } catch {
+  } catch (err) {
     if (requestId !== latestRequest) return;
-    outdoor.value = null;
+    current.value = null;
     forecast.value = [];
-    forecastUpdatedAt.value = null;
-    error.value = '氣象署資料暫時無法取得';
+    error.value = (err as Error).message || '氣象資料暫時無法取得';
   } finally {
-    if (requestId === latestRequest) loading.value = false;
+    if (requestId === latestRequest) { loading.value = false; loaded.value = true; }
   }
 }
 
-async function loadDistricts() {
-  if (!county.value) return;
-  const requestId = ++latestRequest;
-  loading.value = true;
-  district.value = '';
-  districts.value = [];
-  outdoor.value = null;
-  forecast.value = [];
-  forecastUpdatedAt.value = null;
-  try {
-    const data = await request(`/api/v1/weather/districts?county=${encodeURIComponent(county.value)}`);
-    if (requestId !== latestRequest) return;
-    districts.value = data.data;
-    let saved = '';
-    try { saved = localStorage.getItem(`outdoorDistrict:${county.value}`) || ''; } catch { /* cache only */ }
-    district.value = districts.value.includes(saved) ? saved : data.default || districts.value[0] || '';
-    if (!district.value) error.value = '這個縣市沒有可用的行政區觀測資料';
-  } catch {
-    if (requestId !== latestRequest) return;
-    error.value = '氣象署行政區資料暫時無法取得';
-  } finally {
-    if (requestId === latestRequest) loading.value = false;
-  }
+/** Stations the picker can choose from (CWA's current list). */
+export async function fetchStations(): Promise<StationOption[]> {
+  return (await request('/api/v1/weather/stations')).data;
 }
 
-async function loadCounties() {
-  try {
-    const data = await request('/api/v1/weather/counties');
-    counties.value = data.data;
-    let saved = '';
-    try { saved = localStorage.getItem('outdoorCounty') || ''; } catch { /* cache only */ }
-    const nextCounty = counties.value.includes(saved) ? saved : data.default || counties.value[0] || '';
-    const countyChanged = county.value !== nextCounty;
-    county.value = nextCounty;
-    if (!county.value) error.value = '氣象署沒有可用的測站資料';
-    else if (!countyChanged) void loadDistricts();
-  } catch {
-    error.value = '氣象署資料暫時無法取得';
-  }
+export async function fetchStationHistory(): Promise<WeatherStation[]> {
+  return (await request('/api/v1/weather/station')).history;
 }
 
-watch(county, (value) => {
-  if (!value) return;
-  try { localStorage.setItem('outdoorCounty', value); } catch { /* cache only */ }
-  void loadDistricts();
-});
+/** Changes the fixed station from now on; reloads the current weather on success. Throws the server's message. */
+export async function changeStation(stationId: string): Promise<void> {
+  await request('/api/v1/weather/station', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ station_id: stationId }),
+  });
+  await load();
+}
 
-watch(district, (value) => {
-  if (!value || !county.value) return;
-  try { localStorage.setItem(`outdoorDistrict:${county.value}`, value); } catch { /* cache only */ }
-  void loadOutdoor();
-});
+// ----- stored observations (charts)
+export type StoredField = 'temp' | 'hum' | 'wind_speed' | 'rain_1h_mm' | 'sunshine_h';
+export interface StoredRecord {
+  dataset: string; station_id: string; station_name: string; observed_at: string; weather: string | null;
+  temp: number | null; hum: number | null; wind_speed: number | null; rain_1h_mm: number | null; rain_day_mm: number | null;
+  sunshine_h: number | null; sunshine_1h_h: number | null; radiation_1h_mj: number | null;
+}
+export const STORED_MAX_MS = 7 * 24 * 60 * 60000;
+
+/** What the server stored over [start, end] (at most 7 days), each row from the station in force at its time. */
+export async function fetchStoredWeather(start: Date, end: Date): Promise<{ records: StoredRecord[]; stations: WeatherStation[] }> {
+  const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
+  const data = await request(`/api/v1/weather/stored?${params}`);
+  return { records: data.records, stations: data.stations ?? [] };
+}
 
 export function useOutdoorWeather() {
   onMounted(() => {
     consumers += 1;
-    if (county.value && district.value) void loadOutdoor();
-    else if (county.value) void loadDistricts();
-    else void loadCounties();
-    timer ??= setInterval(() => {
-      if (county.value && district.value) void loadOutdoor();
-      else void loadCounties();
-    }, 10 * 60 * 1000);
+    void load();
+    timer ??= setInterval(() => { void load(); }, 10 * 60 * 1000);
   });
   onUnmounted(() => {
     consumers -= 1;
@@ -153,5 +129,5 @@ export function useOutdoorWeather() {
       timer = undefined;
     }
   });
-  return { counties, county, districts, district, outdoor, forecast, forecastUpdatedAt, loading, error, refresh: loadOutdoor };
+  return { station, current, forecast, forecastError, forecastUpdatedAt, loaded, loading, error, refresh: load };
 }
