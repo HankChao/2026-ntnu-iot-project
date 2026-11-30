@@ -301,7 +301,10 @@ const scalePerGram = ref<number>(400);
 const knownGram = ref<number | null>(null);
 const scaleSince = ref(toTaipeiInput(new Date()));
 const savingScale = ref(false);
-watch(currentScale, (s) => {
+// Keyed on the id: the clip list is refetched every 30 s with new objects, which must not reset
+// what the user is typing; only a different setting (saved, deleted, another clip) does.
+watch(() => currentScale.value?.id, () => {
+  const s = currentScale.value;
   if (s) { scaleTare.value = s.tare_count; scalePerGram.value = s.counts_per_gram; }
 }, { immediate: true });
 const canComputePerGram = computed(() => latest.value?.hx711_raw != null && !!knownGram.value && knownGram.value > 0 &&
@@ -332,7 +335,9 @@ const dividerKohm = ref(1000);
 const dividerOpen = ref<number>(22740);
 const dividerSince = ref(toTaipeiInput(new Date()));
 const savingDivider = ref(false);
-watch(currentDivider, (d) => {
+// Keyed on the id for the same reason as the weight calibration above.
+watch(() => currentDivider.value?.id, () => {
+  const d = currentDivider.value;
   if (d) { dividerKohm.value = d.divider_ohm / 1000; dividerOpen.value = d.open_count; }
 }, { immediate: true });
 async function saveDivider() {
