@@ -23,6 +23,23 @@
         <p class="switch-note muted">這個開關、衣物與晾衣紀錄都存在伺服器，所有瀏覽器都一樣。示範資料以 is_demo 標記，第一次使用請執行 make seed 建立。</p>
       </div>
 
+      <!-- Fixed CWA station -->
+      <div class="card">
+        <h3 class="section-title">氣象測站</h3>
+        <p class="switch-note">
+          {{ weatherStation
+            ? `${weatherStation.station_name}（${weatherStation.station_id}）${weatherStation.county ?? ''}${weatherStation.town ?? ''}，${formatTime(weatherStation.since)} 起`
+            : weatherLoaded ? '還沒設定氣象測站，戶外觀測不會存進資料庫。' : '讀取中…' }}
+        </p>
+        <p v-if="weatherError" class="ui-note ui-note--error" role="alert">{{ weatherError }}</p>
+        <ul v-if="stationHistory.length > 1" class="station-history muted">
+          <li v-for="s in [...stationHistory].reverse()" :key="s.since">{{ formatTime(s.since) }} 起 · {{ s.station_name }}（{{ s.station_id }}）</li>
+        </ul>
+        <div><button type="button" class="ui-btn" @click="stationDialog?.open()">{{ weatherStation ? '更改測站' : '設定測站' }}</button></div>
+        <p class="switch-note muted">全站共用一個測站。換站後新的資料存新測站，之前的資料、CSV 和晾衣紀錄仍用當時的測站。</p>
+        <StationDialog ref="stationDialog" :current="weatherStation" @changed="loadStationHistory" />
+      </div>
+
       <!-- Health Card -->
       <div class="card">
         <h3 class="section-title">服務健康檢測</h3>
@@ -102,11 +119,22 @@ import { ref, onMounted } from 'vue';
 import { useClothesMock } from '../composables/useClothesMock';
 import { useSettings } from '../composables/useSettings';
 import { apiFetch } from '../composables/useAuth';
+import StationDialog from '../components/weather/StationDialog.vue';
+import { fetchStationHistory, useOutdoorWeather, type WeatherStation } from '../composables/useOutdoorWeather';
+import { formatTime } from '../utils/format';
 
 const { demoEnabled, setDemoEnabled } = useClothesMock();
 const { settingsError } = useSettings();
 const saving = ref(false);
 const demoError = ref('');
+
+const { station: weatherStation, loaded: weatherLoaded, error: weatherError } = useOutdoorWeather();
+const stationDialog = ref<InstanceType<typeof StationDialog> | null>(null);
+const stationHistory = ref<WeatherStation[]>([]);
+async function loadStationHistory() {
+  try { stationHistory.value = await fetchStationHistory(); } catch { stationHistory.value = []; }
+}
+onMounted(loadStationHistory);
 
 // The switch only moves once the server has stored the setting.
 async function toggleDemo(input: HTMLInputElement) {
@@ -242,4 +270,5 @@ onMounted(() => {
 .switch:checked { background: var(--ac); }
 .switch:checked::after { transform: translateX(20px); background: var(--bg); }
 .switch:focus-visible { outline: 2px solid var(--ac); outline-offset: 2px; }
+.station-history { margin: 0 0 12px; padding-left: 1.2em; font-size: 0.875rem; }
 </style>

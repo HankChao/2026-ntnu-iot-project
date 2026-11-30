@@ -60,7 +60,6 @@ services:
       ADMIN_PASSWORD_UPGRADE_FILE: ${ADMIN_PASSWORD_UPGRADE_FILE:-}
       AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-true}
       CWA_API_KEY: ${CWA_API_KEY:-}
-      CWA_STATION: ${CWA_STATION:-臺北}
       PORT: 3000
     depends_on:
       mosquitto:
