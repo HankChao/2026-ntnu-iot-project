@@ -313,6 +313,8 @@ for name, make in METHODS:
             pred_rows.append(dict(method=name, id=r["sess"]["id"], t_h=t, t_dry_pred=pt, t_dry_true=r["truth"]["t_dry"]))
     print(f"{name:28} {sm['eta_mae']:8.2f} {sm['eta_mae_nofan']:7.2f} {sm['eta_mae_old']:7.2f} {sm['eta_mae_new']:7.2f} "
           f"{by['S7_1126']['eta_mae']:8.2f} {by['S9_1201a']['eta_mae']:7.2f} {by['S10_1201b']['eta_mae']:6.2f}")
+    if name.startswith(("B2", "B3")):   # Newton、Page 誤差 9–14 h，畫上去會把其他線壓扁，只留在表與 CSV
+        continue
     frac, rel = [], []
     for r in res:
         log, td = r["log"], r["truth"]["t_dry"]
