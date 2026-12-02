@@ -33,7 +33,8 @@ from predict_kalman import EKF  # noqa: E402
 from predict_linear import LinearExtrap  # noqa: E402
 
 from clothes_predict import evaluate  # noqa: E402
-from clothes_predict.data import CSV_DIR, OUT_DIR, setup_font  # noqa: E402
+from clothes_predict import plotstyle as ps  # noqa: E402
+from clothes_predict.data import CSV_DIR, OUT_DIR  # noqa: E402
 from clothes_predict.evaluate import SCENARIO_NAMES, SCENARIOS  # noqa: E402
 
 SEEDS = [0, 1, 2, 3, 4]
@@ -45,29 +46,42 @@ BASELINES = [
 METHOD_ORDER = [b[0] for b in BASELINES] + ml.MODEL_NAMES
 
 
-def rel_curve(results, bins):
-    """相對誤差 |預測 − 實際| / 實際，依「經過時間 / 實際乾燥時間」分格平均。"""
-    frac, rel = [], []
-    for r in results:
-        log, td = r["log"], r["truth"]["t_dry"]
-        f = log[:, 0] / td
-        ok = (f >= evaluate.EVAL_FROM) & (f <= evaluate.EVAL_TO)
-        frac += list(f[ok])
-        rel += list(np.abs(np.clip(log[ok, 1], 0, 5 * td) - td) / td)
-    frac, rel = np.array(frac), np.array(rel)
-    b = np.digitize(frac, bins)
-    return [np.mean(rel[b == i]) if np.any(b == i) else np.nan for i in range(1, len(bins))]
+def plot_b1(per_by_sc, best):
+    """每個情境一格：每個方法一條長條（平均 ETA MAE）＋每場一個點。EKF、最佳 ML 上色，其他灰色。"""
+    XMAX = 10
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5.2), sharex=True)
+    names = METHOD_ORDER[::-1]
+    for ax, sc in zip(axes, SCENARIOS):
+        per_method = per_by_sc[sc]
+        for y, name in enumerate(names):
+            vals = np.array([p["eta_mae"] for p in per_method[name]])
+            c = ps.EKF if name == "EKF" else ps.ML if name == best else ps.OTHER
+            mu = vals.mean()
+            ax.barh(y, min(mu, XMAX), 0.6, color=c)
+            ax.scatter(np.minimum(vals, XMAX), y + np.linspace(-0.18, 0.18, len(vals)), s=9, color=ps.TEXT, zorder=3,
+                       alpha=0.7, lw=0)
+            out = int((vals > XMAX).sum())
+            txt = f"{mu:.2f}" + (f"（{out} 場 > {XMAX} h）" if out else "")
+            inside = mu > XMAX - 2.5
+            ax.text(XMAX - 0.1 if inside else mu + 0.15, y + 0.36, txt, va="center", fontsize=8.5, color=ps.TEXT,
+                    ha="right" if inside else "left")
+        ax.set_yticks(range(len(names)), names)
+        ax.set_xlim(0, XMAX)
+        ax.grid(axis="y", visible=False)
+        ax.set_title(f"{sc} {SCENARIO_NAMES[sc]}（{len(per_method['EKF'])} 場）")
+        ax.set_xlabel("ETA 誤差（小時；長條 = 平均，點 = 每場）")
+    ps.titles(fig, "B1 哪個方法預測乾燥時間最準？",
+              "有紀錄（H）和新衣物有量乾重（N1）：EKF 平均最準，但和樹模型的差距不顯著。新衣物沒量（N0）：EKF 壞掉，ML 都比較好。\n"
+              f"依三種情境的平均名次選出最佳 ML：{best}（橘色），第二階段只用它和 EKF。")
+    ps.save(fig, OUT_DIR / "B1_methods.png")
 
 
-setup_font()
+ps.apply()
 CSV_DIR.mkdir(parents=True, exist_ok=True)
 data = evaluate.all_sessions()
-bins = np.linspace(0.1, 1.0, 10)
-mid = (bins[:-1] + bins[1:]) / 2
-fig, axes = plt.subplots(1, 3, figsize=(18, 5.5), sharey=True)
-summary, per_rows = [], []
+summary, per_rows, per_by_sc = [], [], {}
 
-for ax, sc in zip(axes, SCENARIOS):
+for sc in SCENARIOS:
     tests = evaluate.test_indices(data, sc)
     ids = [data[i][0]["id"] for i in tests]
     print(f"\n==== 情境 {sc}（{SCENARIO_NAMES[sc]}）：測試 {len(tests)} 場 ====")
@@ -81,14 +95,11 @@ for ax, sc in zip(axes, SCENARIOS):
     for name, make in BASELINES:
         res = evaluate.replay(make, data, sc)
         per_method[name] = [evaluate.session_metrics(r) for r in res]
-        ax.plot(mid, rel_curve(res, bins), marker="o", ls="-" if name == "EKF" else ":",
-                lw=2.6 if name == "EKF" else 1.4, label=name)
     for name in ml.MODEL_NAMES:
-        by_seed, res0 = [], None
+        by_seed = []
         for seed in (SEEDS if name in ml.SEEDED else [0]):
             res = [ml.run_fold(data, f, name, seed)[0] for f in folds]
             by_seed.append([evaluate.session_metrics(r) for r in res])
-            res0 = res0 or res
         per = []                      # 逐場取 seed 平均
         for k in range(len(tests)):
             row = dict(by_seed[0][k])
@@ -98,7 +109,6 @@ for ax, sc in zip(axes, SCENARIOS):
         per_method[name] = per
         if name in ml.SEEDED:
             seed_sd[name] = float(np.std([np.mean([p["eta_mae"] for p in s]) for s in by_seed]))
-        ax.plot(mid, rel_curve(res0, bins), marker="o", ls="--", lw=1.4, label=name)
 
     ekf = per_method["EKF"]
     print(f"\n  {'方法':10} {'ETA MAE':>9} {'seed sd':>8} {'S1–S5':>7} {'S6–S10':>7}   和 EKF 比：贏/場數  平均差 [95% CI]  結論")
@@ -118,9 +128,7 @@ for ax, sc in zip(axes, SCENARIOS):
     print("\n  每場 ETA MAE（小時）")
     print("  " + wide.round(2).to_string().replace("\n", "\n  "))
     wide.to_csv(CSV_DIR / f"ml_{sc}_sessions.csv")
-    ax.set_title(f"{sc}：{SCENARIO_NAMES[sc]}（{len(tests)} 場）")
-    ax.set_xlabel("經過時間 / 實際乾燥時間")
-    ax.grid(alpha=0.3)
+    per_by_sc[sc] = per_method
 
 # 選模型：5 個 ML 在三種情境各自排名，取平均名次；平手選簡單的
 sm_df = pd.DataFrame(summary)
@@ -139,12 +147,7 @@ print(f"最佳 ML：{best}")
 
 sm_df.to_csv(CSV_DIR / "ml_summary.csv", index=False)
 pd.DataFrame(per_rows).to_csv(CSV_DIR / "ml_sessions.csv", index=False)
-axes[0].set_ylabel("預測乾燥時間相對誤差（越低越好）")
-axes[0].set_ylim(0, 1.5)
-axes[-1].legend(fontsize=8)
-fig.suptitle("實驗 B1：方法比較 × 三種情境（實線 EKF、點線基準、虛線 ML）")
-fig.tight_layout()
-fig.savefig(OUT_DIR / "B1_methods.png", dpi=110)
+plot_b1(per_by_sc, best)
 print(OUT_DIR / "B1_methods.png")
 for f in ("ml_summary.csv", "ml_sessions.csv", "best_ml.json"):
     print(CSV_DIR / f)

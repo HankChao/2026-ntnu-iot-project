@@ -18,7 +18,7 @@ A5 飽和點    ：電阻開路（連續 10 分鐘）時的 p／MC；1 MΩ 電�
                touch 收平（離最終值剩不到 2% 的總變化，連續 10 分鐘）時的 p／MC。
 A6 材質差異  ：以上結果依衣物分組。
 
-輸出（out/）：sensor_ranges.png、sensor_heatmap.png、sensor_vs_mc.png、sensor_bins.csv、sensor_ranges.csv、sensor_cross.csv
+輸出：out/A_sensor_ranges.png（結果圖）；out/csv/sensor_bins.csv、sensor_ranges.csv、sensor_cross.csv；除錯圖 out/debug/sensor_ranges.png、sensor_vs_mc.png
 """
 import matplotlib.pyplot as plt
 import numpy as np
@@ -28,6 +28,7 @@ from scipy.stats import spearmanr
 from sklearn.isotonic import IsotonicRegression
 
 from clothes_predict import evaluate
+from clothes_predict import plotstyle as ps
 from clothes_predict.data import CSV_DIR, DEBUG_DIR, OUT_DIR, ohm_max, session_divider, setup_font
 
 SMOOTH = 9
@@ -311,41 +312,60 @@ fig.tight_layout()
 fig.savefig(DEBUG_DIR / "sensor_ranges.png", dpi=90)
 plt.close(fig)
 
-# 熱圖：感測器 × 場次 × p 格的狀態，加上跨場 MAE
-fig, axes = plt.subplots(1, 4, figsize=(18, 0.45 * n + 2.2), gridspec_kw=dict(width_ratios=[1, 1, 1, 1.1]))
+# 結果圖：上排「每場每段讀值有沒有在變」，下排「從別場學到的對照換到新的一場準不準」
+ps.apply()
+fig = plt.figure(figsize=(17, 11))
+gs = fig.add_gridspec(2, 3, height_ratios=[1.25, 1], hspace=0.62, wspace=0.08)
 cmap = ListedColormap([COL[k] for k in STATUS])
 ids = [s["id"] for s, _, _ in data]
-for ax, sensor in zip(axes[:3], SENSORS):
+panel = {"weight": "重量", "log_ohm": "電阻", "touch": "touch（電容）"}
+for k, sensor in enumerate(SENSORS):
+    ax = fig.add_subplot(gs[0, k])
     sub = bins_df[(bins_df.sensor == sensor) & (bins_df.axis == "p")]
     mat = np.full((n, len(P_EDGES) - 1), np.nan)
     for r in sub.itertuples():
         if r.status:
             mat[ids.index(r.id), int(round(r.lo / 0.05))] = STATUS.index(r.status)
     ax.imshow(mat, cmap=cmap, vmin=-0.5, vmax=3.5, aspect="auto", extent=(0, 1, n, 0))
-    ax.set_yticks(np.arange(n) + 0.5, [f"{s['id']} {s['garment']}" for s, _, _ in data], fontsize=8)
-    ax.set_title(SENSORS[sensor][0], fontsize=10)
-    ax.set_xlabel("重量進度 p")
-    if sensor != "weight":
-        ax.set_yticklabels([])
-handles = [plt.Rectangle((0, 0), 1, 1, color=COL[k]) for k in ["有效", "反向", "飽和", "太平"]]
-axes[0].legend(handles, ["有效", "反向", "飽和", "太平"], loc="upper left", bbox_to_anchor=(0, -0.12), ncol=4, fontsize=8)
-ax = axes[3]
+    for y in range(1, n):
+        ax.axhline(y, color="white", lw=1.5)
+    ax.set_yticks(np.arange(n) + 0.5, [f"{s['id'].split('_')[0]} {s['garment']}" for s, _, _ in data] if k == 0 else [])
+    ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ["0\n剛掛上", "0.25", "0.5", "0.75", "1\n乾"])
+    ax.grid(False)
+    ax.set_title(panel[sensor])
+    ax.set_xlabel("乾燥進度 p（用重量算）")
+from matplotlib.patches import Patch  # noqa: E402
+desc = {"有效": "有效：變化 ≥ 雜訊 2 倍，方向對", "反向": "反向：變化夠大但方向相反", "飽和": "飽和：超出量程（開路）",
+        "太平": "太平：變化 < 雜訊 2 倍"}
+fig.legend(handles=[Patch(facecolor=COL[s], edgecolor="#cccccc", label=desc[s]) for s in ["有效", "反向", "飽和", "太平"]],
+           loc="upper left", bbox_to_anchor=(0.12, 0.455), ncol=4, fontsize=9.5)
+ax = fig.add_subplot(gs[1, :])
 labels, mat = [], []
 for (garment, sensor), sub in cross_df[cross_df.axis == "p"].groupby(["garment", "sensor"]):
     g = sub.groupby("lo")["mae"].mean().reindex(P_EDGES[:-1])
-    labels.append(f"{garment} {LABEL[sensor]}")
+    labels.append(f"{garment}：{LABEL[sensor].replace(' log10(Ω)', '（絕對值）')}")
     mat.append(g.to_numpy())
-im = ax.imshow(np.array(mat), cmap="RdYlGn_r", vmin=0, vmax=0.3, aspect="auto", extent=(0, 1, len(mat), 0))
+im = ax.imshow(np.array(mat), cmap="Reds", vmin=0, vmax=0.3, aspect="auto", extent=(0, 1, len(mat), 0))
 for i, row in enumerate(mat):
     for j, v in enumerate(row):
         if np.isfinite(v):
-            ax.text(j * 0.05 + 0.025, i + 0.5, f"{v:.2f}".lstrip("0"), ha="center", va="center", fontsize=6)
-ax.set_yticks(np.arange(len(mat)) + 0.5, labels, fontsize=8)
-ax.set_title("跨場一致性：留一場預測 p 的 MAE", fontsize=10)
-ax.set_xlabel("重量進度 p")
-fig.colorbar(im, ax=ax, fraction=0.04)
-fig.tight_layout()
-fig.savefig(OUT_DIR / "A_sensor_ranges.png", dpi=100)
+            ax.text(j * 0.05 + 0.025, i + 0.5, f"{v:.2f}".lstrip("0"), ha="center", va="center", fontsize=8,
+                    color="white" if v > 0.2 else ps.TEXT, weight="bold" if v < 0.1 else "normal")
+for y in range(1, len(mat)):
+    ax.axhline(y, color="white", lw=2 if y == 3 else 1)
+ax.set_yticks(np.arange(len(mat)) + 0.5, labels)
+ax.set_xticks(np.arange(0, 1.01, 0.1))
+ax.grid(False)
+ax.set_xlabel("乾燥進度 p")
+ax.set_title("從同一件衣物的其他場學「讀值 → 進度」的對照，預測被留下那場：格子裡是進度的平均誤差（0.1 = 差 10% 進度；粗體 < 0.1）")
+cb = fig.colorbar(im, ax=ax, fraction=0.025, pad=0.01)
+cb.set_label("進度誤差")
+ps.titles(fig, "實驗 A 每個感測器在乾燥的哪一段看得出進度？",
+          "上排：每列一場，每格是 0.05 的乾燥進度，看這段期間讀值的變化有沒有大於雜訊。重量全程有效（進度本來就由重量定義，是對照）；\n"
+          "電阻多數場次前段幾乎不動，p ≈ 0.75–0.9 才開始有效；touch 約從 0.45 起有效，但剛掛上常反向。"
+          "下排：電阻要「減去掛上時」才能跨場用，抹布在 p ≥ 0.85、運動衫在 p ≥ 0.4 大多誤差 ≤ 0.15。")
+fig.subplots_adjust(left=0.12, right=0.97, bottom=0.06, top=1 - fig._header_pt / (fig.get_figheight() * 72) - 0.02)
+fig.savefig(OUT_DIR / "A_sensor_ranges.png", dpi=110)
 plt.close(fig)
 
 # 訊號 vs 含水率（布本身乾重已知的衣物），是之後「log Ω → MC」對照曲線的雛形
