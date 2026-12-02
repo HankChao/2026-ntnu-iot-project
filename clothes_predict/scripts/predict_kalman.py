@@ -3,7 +3,8 @@
     uv run python scripts/predict_kalman.py            # 兩段式模型（預設）
     uv run python scripts/predict_kalman.py --model exp  # 指數模型（對照組）
     uv run python scripts/predict_kalman.py --wind off   # 不使用風的指標
-    uv run python scripts/predict_kalman.py --prior all  # 先驗用全部場次平均（不分衣物）
+    uv run python scripts/predict_kalman.py --scenario N1      # 情境：H 有紀錄／N0 新衣物沒量／N1 新衣物有量乾重
+    uv run python scripts/predict_kalman.py --rate hist_vpd    # 速率初值用過去速率 × VPD 比（EKF+VPD）
 
 風（電風扇）：乾燥速率會變好幾倍。wind 指標 = 每分鐘 hx711 讀值的 IQR（見 data.load_session）。
     --wind inflate（預設）：有風／沒風切換的那一刻，把 log R 的變異數加大，讓速率很快重新收斂；
@@ -25,9 +26,8 @@ ADS1115 融合（--ads on，預設）：布料電阻的 15 分鐘中位數超過
 量測：W = Wd + m
 twophase 的臨界含水量 Mc = MC_RATIO * (W0 - Wd)
 
-先驗：失水量 ~ N(loss, loss_sd)，正式環境用「這件衣物過去的紀錄」，這裡用其他場次平均（留一法）。
-    --prior-wd：改用乾重先驗 Wd ~ N(wd, wd_sd)（同衣物其他場次的乾燥平台），不管這次有多濕；
-               沒有同衣物紀錄時退回失水量先驗。
+輸入：建立時拿 profile（evaluate.profile），之後每分鐘 update(obs)（obs 欄位見 data.OBS_COLUMNS，用到 t_h、w、wind、ohm、vpd）。
+先驗：profile 有乾重 wd 時用乾重先驗 Wd ~ N(wd, wd_sd)；沒有時用失水量先驗 m ~ N(loss, loss_sd)。
 單位一律公克（clothes_predict.data.load_session 的 w）。
 剛掛上時重量幾乎直線下降，光看重量分不出乾重在哪，所以前期預測主要靠這個先驗。
 
@@ -57,9 +57,11 @@ class EKF:
     MEAS_SD = 1.0        # 1 分鐘中位數的量測雜訊（g；舊版 400 counts）
     GATE_SD = 25.0       # 創新值超過 25σ（約 25 g）視為有人碰衣夾，丟掉
 
-    def __init__(self, prior, model="twophase", wind="inflate", ads=True, wd_prior=False):
+    def __init__(self, prior, model="twophase", wind="inflate", ads=True, rate_init="global"):
         self.prior, self.model, self.wind_mode, self.use_ads = prior, model, wind, ads
-        self.wd_prior = wd_prior and prior.get("wd") is not None
+        self.wd_prior = prior.get("wd") is not None      # profile 有乾重就用乾重先驗，沒有才用失水量先驗
+        self.rate_init = rate_init                        # global / hist / hist_vpd（見 _init_rate）
+        self.vpd_buf, self.vpd_prev, self.vpd_next_t = [], None, None
         self.ads_buf, self.ads_min, self.ads_done = [], np.inf, False
         self.ads_t = None    # ADS 觀測觸發的時間（掛上後小時數），檢查用
         self.windy = False
@@ -95,8 +97,39 @@ class EKF:
             J[:, i] = (self._f(xp, dt) - f0) / h
         return J
 
-    def update(self, t, w, aux=None):
-        wind = (aux or {}).get("wind")
+    def _init_rate(self):
+        """速率初值 r0（log g/h）。
+        global  ：固定 log 7.6（S1–S5 定的）
+        hist    ：profile 有 rate_hist（這件衣物過去的等速期速率）就用它
+        hist_vpd：hist 再乘上 VPD_now / VPD_過去；沒有歷史時用 7.6 × VPD_now / vpd_ref（訓練場的 VPD 中位數）
+                  蒸發速率和水氣壓差成正比（Dalton 定律），係數固定 1，不從資料擬合"""
+        p = self.prior
+        if self.model != "twophase" or self.rate_init == "global":
+            return
+        if p.get("rate_hist"):
+            self.r0 = np.log(p["rate_hist"])
+        if self.rate_init != "hist_vpd":
+            return
+        ref = p.get("vpd_hist") if p.get("rate_hist") else p.get("vpd_ref")
+        v = [x for x in self.vpd_buf if x == x]
+        if ref and v:
+            self.vpd_prev = float(np.median(v))
+            self.r0 += np.log(self.vpd_prev / ref)
+
+    def _vpd_update(self, vpd):
+        """hist_vpd：每 30 分鐘用最近 30 分鐘的 VPD 中位數，把 log 速率加上 log(VPD_新 / VPD_舊)。"""
+        self.vpd_buf = (self.vpd_buf + [vpd])[-30:]
+        if self.rate_init != "hist_vpd" or self.vpd_prev is None or self.t < self.vpd_next_t:
+            return
+        v = [x for x in self.vpd_buf if x == x]
+        if v:
+            cur = float(np.median(v))
+            self.x[1] += np.log(cur / self.vpd_prev)
+            self.vpd_prev = cur
+        self.vpd_next_t = self.t + 0.5
+
+    def update(self, obs):
+        t, w, wind = obs["t_h"], obs["w"], obs.get("wind")
         settling = self.x is None or t - self.t0 < 10 / 60   # 掛上後 10 分鐘內的晃動不算風
         raw = bool(self.wind_mode != "off" and not settling and wind is not None and wind == wind and wind > WIND_ON)
         self.wind_run = self.wind_run + 1 if raw != self.windy else 0
@@ -107,9 +140,11 @@ class EKF:
         if self.x is None:
             self.buf.append(w)
             self.past.append((t, w))
+            self.vpd_buf.append(obs.get("vpd", np.nan))
             if len(self.buf) < 5:
                 return
             w = float(np.median(self.buf))
+            self._init_rate()
             # m + Wd = 量到的重量，所以兩者完全負相關
             if self.wd_prior:
                 wd, sd = self.prior["wd"], self.prior["wd_sd"]
@@ -124,6 +159,7 @@ class EKF:
                                    [0, self.r0_sd**2, 0],
                                    [-sd**2, 0, sd**2 + self.MEAS_SD**2]])
             self.t, self.w0, self.t0 = t, w, self.past[0][0]
+            self.vpd_next_t = t + 0.5
             return
         dt = t - self.t
         self.t = t
@@ -142,7 +178,8 @@ class EKF:
             self.P = (np.eye(3) - np.outer(K, H)) @ self.P
             self.P = (self.P + self.P.T) / 2
         if self.use_ads:
-            self._ads_update((aux or {}).get("ohm_full"))
+            self._ads_update(obs.get("ohm"))
+        self._vpd_update(obs.get("vpd", np.nan))
         self.x[0] = max(self.x[0], 0.0)
         self.past.append((t, self.x[0] + self.x[2]))
 
@@ -197,11 +234,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", choices=["twophase", "exp"], default="twophase")
     ap.add_argument("--wind", choices=["inflate", "gain", "off"], default="inflate")
-    ap.add_argument("--prior", choices=["garment", "all"], default="garment")
     ap.add_argument("--ads", choices=["on", "off"], default="on")
-    ap.add_argument("--prior-wd", action="store_true")
+    ap.add_argument("--rate", choices=["global", "hist", "hist_vpd"], default="global")
+    ap.add_argument("--scenario", choices=list(evaluate.SCENARIOS), default="H")
     args = ap.parse_args()
-    evaluate.PRIOR_MODE["same_garment"] = args.prior == "garment"
-    name = (f"kalman_{args.model}_wind-{args.wind}_ads-{args.ads}"
-            + ("_prior-all" if args.prior == "all" else "") + ("_prior-wd" if args.prior_wd else ""))
-    replay(lambda prior: EKF(prior, args.model, args.wind, args.ads == "on", args.prior_wd), name=name)
+    name = f"kalman_{args.model}_wind-{args.wind}_ads-{args.ads}_rate-{args.rate}_{args.scenario}"
+    replay(lambda prior: EKF(prior, args.model, args.wind, args.ads == "on", args.rate), scenario=args.scenario, name=name)

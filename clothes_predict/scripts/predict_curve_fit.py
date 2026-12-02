@@ -32,9 +32,9 @@ class CurveFit:
         self.t, self.w = [], []
         self.theta = None
 
-    def update(self, t, w, aux=None):
-        self.t.append(t)
-        self.w.append(w)
+    def update(self, obs):
+        self.t.append(obs["t_h"])
+        self.w.append(obs["w"])
 
     def _m(self, theta, t):
         wd, ws, lr = theta

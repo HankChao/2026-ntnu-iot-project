@@ -24,19 +24,16 @@ from predict_kalman import EKF  # noqa: E402
 from clothes_predict import evaluate  # noqa: E402
 from clothes_predict.data import OUT_DIR, setup_font  # noqa: E402
 
-# (名稱, 建立估計器, 失水量先驗是否只用同一件衣物, 乾重先驗來源)
+# EKF 內部消融：只跑 H 情境（有紀錄的 8 場）。乾重先驗來源的比較在 experiment_stage2.py（B2）。
 METHODS = [
-    ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True), True, "measured"),
-    ("EKF 兩段式 風+ADS 乾重先驗(量乾重)", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True, "measured"),
-    ("EKF 兩段式 風+ADS 乾重先驗(歷史)", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True, "history"),
-    ("EKF 兩段式 風+ADS 先驗不分", lambda p: EKF(p, "twophase", "inflate", True), False, "measured"),
-    ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True), True, "measured"),
-    ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False), True, "measured"),
-    ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False), True, "measured"),
-    ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False), True, "measured"),
-    ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True), True, "measured"),
-    ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False), True, "measured"),
-    ("歷史平均", HistoryMean, True, "measured"),
+    ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True)),
+    ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True)),
+    ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False)),
+    ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False)),
+    ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False)),
+    ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True)),
+    ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False)),
+    ("歷史平均", HistoryMean),
 ]
 
 
@@ -51,29 +48,19 @@ def fan_onset(m):
     return onset
 
 
-# 記錄每場 EKF 的 ADS 觀測在什麼時候觸發（只看第一個方法）
-ads_fired = {}
-
-
-def tracking(make):
-    def wrap(prior):
-        est = make(prior)
-        ads_fired[prior["_session"]["id"]] = est
-        return est
-    return wrap
-
-
 setup_font()
 data = evaluate.all_sessions()
-evaluate.plot_results = lambda *a, **k: None   # 這裡不畫各方法的大圖
-evaluate.print_summary = lambda *a, **k: None
 bins = np.linspace(0.1, 1.0, 10)
 fig, ax = plt.subplots(figsize=(9, 5))
 rows = []
+tests = evaluate.test_indices(data, "H")
+ads_fired = {}
+print(f"情境 H（有紀錄）：{', '.join(data[i][0]['id'] for i in tests)}")
 print(f"{'方法':26} {'ETA MAE':>8} {'排除S4':>7} {'S1–S5':>7} {'S6–S10':>7} {'進度MAE':>8}   S4 開風扇後 +15/+30/+60 分（實際 {data[3][2]['t_dry']:.2f}h）")
-for idx, (name, make, same_garment, dry) in enumerate(METHODS):
-    evaluate.PRIOR_MODE.update(same_garment=same_garment, dry=dry)
-    res = evaluate.replay(tracking(make) if idx == 0 else make, data, name)
+for idx, (name, make) in enumerate(METHODS):
+    res = evaluate.replay(make, data, "H")
+    if idx == 0:
+        ads_fired = {r["sess"]["id"]: r["est"].ads_t for r in res}
     fan = []
     for r in res:
         on = fan_onset(r["m"]) if r["sess"].get("fan") else None
@@ -100,12 +87,12 @@ for idx, (name, make, same_garment, dry) in enumerate(METHODS):
 
 # 每場 ETA MAE（方法 × 場次），場次少，看每場比看平均可靠
 table = pd.DataFrame(rows)
-wide = table.pivot(index="method", columns="id", values="eta_mae").reindex([m[0] for m in METHODS])[[d[0]["id"] for d in data]]
+wide = table.pivot(index="method", columns="id", values="eta_mae").reindex([m[0] for m in METHODS])[[data[i][0]["id"] for i in tests]]
 print("\n每場 ETA MAE（小時；實際乾燥時間 20%~90% 期間）")
 print(wide.round(2).to_string())
 print("\nEKF 兩段式 風+ADS 的 ADS 觀測觸發時間（掛上後小時數 / 實際乾燥時間）")
-for s, m, tr in data:
-    t = ads_fired[s["id"]].ads_t
+for s, m, tr in (data[i] for i in tests):
+    t = ads_fired[s["id"]]
     when = "未觸發" if t is None else f"{t:5.2f}h（進度真值 {np.interp(t, m['t_h'], tr['progress']):.2f}）"
     print(f"  {s['id']:10} {when} / {tr['t_dry']:.2f}h")
 table.to_csv(OUT_DIR / "compare_methods_sessions.csv", index=False)
@@ -115,7 +102,7 @@ ax.set_ylabel("預測乾燥時間相對誤差（越低越好）")
 ax.set_ylim(0, 1.5)
 ax.grid(alpha=0.3)
 ax.legend(fontsize=7)
-ax.set_title(f"各方法比較（{len(data)} 場；先驗用留一法）")
+ax.set_title(f"EKF 消融（情境 H，{len(tests)} 場）")
 fig.tight_layout()
 out = OUT_DIR / "compare_methods.png"
 fig.savefig(out, dpi=110)

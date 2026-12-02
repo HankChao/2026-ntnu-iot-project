@@ -1,9 +1,11 @@
 """線上（逐筆）回放評估：模擬正式環境每分鐘收到一筆，每 10 分鐘問一次預測。
 
-估計器介面（Kalman、曲線擬合都實作這個）：
-    est = Estimator(prior)          # prior = dict(loss, loss_sd)：失水量的先驗
-    est.update(t_h, w, aux)         # 每收到一筆就呼叫；aux = dict(wind, ads1115_raw, touch_raw, air_temp_c, air_humi_pct)，用不到可以忽略
+估計器介面（Kalman、曲線擬合、基準方法都實作這個）：
+    est = Estimator(profile)        # profile：這一折可用的衣物資料（見 profile()、fold()）
+    est.update(obs)                 # 每分鐘一筆觀測，欄位見 data.OBS_COLUMNS（全部是換算後的值）
     est.predict() -> Prediction     # 任何時間都可以問
+
+三種情境（SCENARIOS，見 fold()）：H 有紀錄（留一場）、N0 新衣物沒量、N1 新衣物有量乾重（兩者都留一件衣物）。
 
 「乾」的定義（離線真值）：重量進度 >= DRY_LEVEL 而且持續 DRY_HOLD_MIN 分鐘，進度用整段資料的 W0、W_end 算。
 W_end 用每場最後 30 分鐘的平台（每場最後都乾了）。實測的乾燥基準（data.GARMENTS）不直接當 W_end：
@@ -19,7 +21,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .data import COUNTS_PER_GRAM, GARMENTS, OUT_DIR, SESSIONS, TARE_COUNT, load_session, setup_font
+from .data import COUNTS_PER_GRAM, GARMENTS, OUT_DIR, SESSIONS, TARE_COUNT, load_session, obs_frame, setup_font, vpd_kpa
 
 DRY_LEVEL = 0.95
 DRY_HOLD_MIN = 10   # 進度要連續這麼多分鐘 >= DRY_LEVEL 才算乾（避開雜訊）
@@ -51,12 +53,26 @@ def truth(m, sess=None) -> dict:
     held = np.flatnonzero((ok.rolling(DRY_HOLD_MIN).sum().shift(-(DRY_HOLD_MIN - 1)) == DRY_HOLD_MIN).to_numpy())
     idx = int(held[0]) if len(held) else len(t) - 1
     out = dict(w0=w0, w_end=w_end, loss=w0 - w_end, t_dry=float(t[idx]), progress=prog, mc=None, dry_cloth_g=None, drift_g=None)
+    out.update(const_rate(m, prog))
     g = GARMENTS.get((sess or {}).get("garment"))
     if g:
         out["dry_cloth_g"] = (g["dry_cloth"] - TARE_COUNT) / COUNTS_PER_GRAM
         out["drift_g"] = w_end - (g["dry_with_clip"] - TARE_COUNT) / COUNTS_PER_GRAM   # 平台 − 實測基準
         out["mc"] = ((w - w_end) / out["dry_cloth_g"]).to_numpy()
     return out
+
+
+RATE_FROM, RATE_TO = 0.1, 0.5   # 等速期：真值進度 0.1~0.5
+
+
+def const_rate(m, prog) -> dict:
+    """等速期的蒸發速率（g/h，正值）和這段時間的 VPD 中位數（kPa，沒有溫濕度時 NaN）。
+    只當「歷史紀錄」用（profile 的 rate_hist、vpd_hist），不會拿來預測同一場。"""
+    sel = (prog >= RATE_FROM) & (prog <= RATE_TO)
+    t, w = m["t_h"].to_numpy()[sel], m["w"].to_numpy()[sel]
+    rate = float(-np.polyfit(t, w, 1)[0]) if len(t) >= 5 else np.nan
+    v = vpd_kpa(m["air_temp_c"].to_numpy()[sel], m["air_humi_pct"].to_numpy()[sel])
+    return dict(rate=rate, vpd=float(np.nanmedian(v)) if np.isfinite(v).any() else np.nan)
 
 
 def all_sessions():
@@ -68,81 +84,175 @@ def all_sessions():
 
 
 MEASURED_WD_SD = 6.0   # 事先量乾重時的不確定性（g）：夾子重量各衣物差約 5 g，加上空勾漂移
+SCENARIOS = ("H", "N0", "N1")
+SCENARIO_NAMES = {"H": "有紀錄", "N0": "新衣物・沒量", "N1": "新衣物・有量乾重"}
 
 
-def measured_dry(garment) -> float | None:
-    """「掛之前先量不含夾子的乾重」時，估計的含夾乾重（g）。
-    夾子重量用「其他衣物」實測的平均（模擬新衣物還不知道自己的夾子偏移）。沒量過的衣物回 None。"""
-    g = GARMENTS.get(garment)
-    clips = [o["dry_with_clip"] - o["dry_cloth"] for name, o in GARMENTS.items() if name != garment]
-    if g is None or not clips:
+def clip_offset_g(garment) -> float:
+    g = GARMENTS[garment]
+    return (g["dry_with_clip"] - g["dry_cloth"]) / COUNTS_PER_GRAM
+
+
+def measured_dry(garment, blocked=()) -> float | None:
+    """「掛之前先量不含夾子的乾重」時，估計的含夾乾重（g）。沒量過的衣物回 None。
+
+    夾子偏移用「其他」已量衣物的平均，這件衣物自己的含夾實測值不用（新衣物還不知道）。
+    blocked：不能用的衣物（被測試的衣物）。扣掉以後沒有其他衣物可用時（只會發生在訓練場），
+    才用這件衣物自己的偏移。"""
+    if garment not in GARMENTS:
         return None
-    return (g["dry_cloth"] + float(np.mean(clips)) - TARE_COUNT) / COUNTS_PER_GRAM
+    clips = [clip_offset_g(n) for n in GARMENTS if n != garment and n not in blocked]
+    if not clips:
+        clips = [clip_offset_g(garment)]
+    return (GARMENTS[garment]["dry_cloth"] - TARE_COUNT) / COUNTS_PER_GRAM + float(np.mean(clips))
 
 
-def loo_prior(data, i, same_garment=True, dry="measured") -> dict:
-    """留一法先驗（相當於衣物歷史紀錄，不是訓練模型），單位公克。
-
-    same_garment=True：失水量先驗只用同一件衣物的其他場次；沒有紀錄時才退回所有其他場次的平均，標準差放寬到 40%。
-    乾重先驗 wd / wd_sd（給 EKF 的乾重先驗、特徵式模型、直線外推用）：
-        dry="measured"：有量過不含夾乾重的衣物用 measured_dry()，第一次晾也有；沒量過的退回 history
-        dry="history" ：同衣物其他場次的乾燥平台，第一次晾沒有
-        都沒有時為 None。
-    """
+def scenario_ok(data, i, scenario) -> bool:
+    """這一場能不能當這個情境的測試場。H：同衣物還有其他場；N1：這件衣物有實測乾重。"""
     garment = data[i][0]["garment"]
-    same = [j for j, d in enumerate(data) if j != i and d[0]["garment"] == garment]
-    others = [j for j in range(len(data)) if j != i]
-    pr = dict(wd=None, wd_sd=None, wd_source=None, train_ids=[data[j][0]["id"] for j in others])
-    wd = measured_dry(garment) if dry == "measured" else None
-    if wd is not None:
-        pr.update(wd=wd, wd_sd=MEASURED_WD_SD, wd_source="量乾重")
-    elif same:
-        ends = np.array([data[j][2]["w_end"] for j in same])
-        # 空勾漂移（±9 g）是乾重先驗的主要不確定性，至少給 5 g
-        pr.update(wd=float(ends.mean()), wd_sd=max(float(ends.std()), 5.0), wd_source=f"同衣物 {len(same)} 場的乾平台")
-    if same_garment and same:
+    if scenario == "H":
+        return any(d[0]["garment"] == garment for j, d in enumerate(data) if j != i)
+    if scenario == "N1":
+        return garment in GARMENTS
+    return True
+
+
+def profile(data, i, scenario, exclude=(), history=None, blocked=(), wd_source=None) -> dict:
+    """第 i 場在某個情境下可用的衣物資料（profile），單位公克／小時。所有方法都只從這裡拿衣物資訊。
+
+    exclude ：不能用的場次（測試場、N 情境下測試衣物的所有場次）
+    history ：H 情境下指定可用的同衣物場次（實驗 B4）；None = 全部同衣物場次
+    blocked ：不能用的衣物（給 measured_dry 的夾子偏移）
+    wd_source：乾重先驗來源。None = 情境預設（H 用歷史乾平台、N1 用實測、N0 沒有）；
+               "history"、"measured"、"none" 給實驗 B2(b) 用
+    """
+    sess = data[i][0]
+    garment = sess["garment"]
+    allowed = [j for j in range(len(data)) if j != i and j not in exclude]
+    if history is not None:
+        same = list(history)
+    else:
+        same = [j for j in allowed if data[j][0]["garment"] == garment]
+    others = [j for j in allowed if data[j][0]["garment"] != garment]
+    vpds = [data[j][2]["vpd"] for j in allowed if np.isfinite(data[j][2]["vpd"])]
+    pr = dict(scenario=scenario, id=sess["id"], garment=garment, wd=None, wd_sd=None, wd_source="無",
+              rate_hist=None, vpd_hist=None, vpd_ref=float(np.median(vpds)) if vpds else None)
+    if scenario == "H":
+        if not same:
+            raise ValueError(f"{sess['id']} 沒有同衣物紀錄，不能當 H 情境")
         loss = np.array([data[j][2]["loss"] for j in same])
-        mean = float(loss.mean())
-        # 同一件衣物：剩下的不確定性主要是吸水量差異和漂移，至少給 10%
-        pr.update(loss=mean, loss_sd=max(float(loss.std()), 0.10 * mean), source=f"同衣物 {len(same)} 場")
-        return pr
-    loss = np.array([data[j][2]["loss"] for j in others])
-    mean = float(loss.mean())
-    pr.update(loss=mean, loss_sd=max(float(loss.std()), 0.40 * mean), source="無紀錄，用全部平均")
+        rates = [data[j][2]["rate"] for j in same]
+        vh = [data[j][2]["vpd"] for j in same if np.isfinite(data[j][2]["vpd"])]
+        pr.update(loss=float(loss.mean()), loss_sd=max(float(loss.std()), 0.10 * float(loss.mean())),
+                  t_hist=[data[j][2]["t_dry"] for j in same], rate_hist=float(np.mean(rates)),
+                  vpd_hist=float(np.mean(vh)) if vh else None, hist_ids=[data[j][0]["id"] for j in same],
+                  source=f"同衣物 {len(same)} 場")
+        wd_source = wd_source or "history"
+        if wd_source == "history":
+            ends = np.array([data[j][2]["w_end"] for j in same])
+            # 空勾漂移（±9 g）是乾重先驗的主要不確定性，至少給 5 g
+            pr.update(wd=float(ends.mean()), wd_sd=max(float(ends.std()), 5.0), wd_source=f"同衣物 {len(same)} 場的乾平台")
+    else:
+        if not others:
+            raise ValueError(f"{sess['id']} 沒有其他衣物可當先驗")
+        loss = np.array([data[j][2]["loss"] for j in others])
+        pr.update(loss=float(loss.mean()), loss_sd=max(float(loss.std()), 0.40 * float(loss.mean())),
+                  t_hist=[data[j][2]["t_dry"] for j in others], hist_ids=[], source=f"其他衣物 {len(others)} 場平均")
+        wd_source = wd_source or ("measured" if scenario == "N1" else "none")
+    if wd_source == "measured":
+        wd = measured_dry(garment, blocked)
+        if wd is None:
+            raise ValueError(f"{garment} 沒有實測乾重")
+        pr.update(wd=wd, wd_sd=MEASURED_WD_SD, wd_source="實測乾重")
     return pr
 
 
-PRIOR_MODE = dict(same_garment=True, dry="measured")
+def fold(data, i, scenario, history=None, wd_source=None, wd_shift=0.0) -> dict:
+    """一折：測試場 i 在情境 scenario 下的 profile、ML 訓練場次、訓練場的 profile。
+
+    H ：只拿掉測試場（history 有給時，同衣物沒被選到的場次也拿掉）
+    N0／N1：拿掉測試衣物的所有場次（留一件衣物）
+    訓練場的 profile 用同一種情境算（測試是 N1，訓練場也是「自己的衣物被拿掉」的 N1），
+    而且看不到測試場／測試衣物。訓練場在該情境下沒資料時退回：H → N1（有實測）或 N0；N1 → N0。
+    wd_shift：只加在測試場的 wd 上（實驗 B3，模擬秤不準）。
+    """
+    sess = data[i][0]
+    garment = sess["garment"]
+    same_all = [j for j, d in enumerate(data) if d[0]["garment"] == garment]
+    if scenario == "H":
+        exclude = {i} | ({j for j in same_all if j != i and j not in history} if history is not None else set())
+        blocked = set()
+    else:
+        exclude = set(same_all)
+        blocked = {garment}
+    pr = profile(data, i, scenario, exclude=exclude - {i}, history=history, blocked=blocked, wd_source=wd_source)
+    if wd_shift and pr["wd"] is not None:
+        pr["wd"] += wd_shift
+    train_idx = [j for j in range(len(data)) if j not in exclude]
+
+    def train_profile(j):
+        g = data[j][0]["garment"]
+        scen = scenario
+        if scen == "H" and not any(data[k][0]["garment"] == g for k in train_idx if k != j):
+            scen = "N1"
+        if scen == "N1" and g not in GARMENTS:
+            scen = "N0"
+        ws = wd_source if scen == scenario else None
+        return profile(data, j, scen, exclude=exclude, blocked=blocked, wd_source=ws)
+
+    pr["train_ids"] = [data[j][0]["id"] for j in train_idx]
+    return dict(profile=pr, train_idx=train_idx, train_profile=train_profile, test=i, scenario=scenario)
 
 
-def replay(make_estimator, data=None, name="method"):
-    """回放所有場次，回傳每場的 (t, 預測乾燥時間, 進度) 紀錄，並畫圖。"""
-    setup_font()
-    OUT_DIR.mkdir(exist_ok=True)
+_OBS_CACHE = {}
+
+
+def obs_records(sess, m):
+    """每分鐘的觀測（data.obs_frame），轉成 dict 的 list，給估計器 update(obs)。"""
+    if sess["id"] not in _OBS_CACHE:
+        _OBS_CACHE[sess["id"]] = obs_frame(m).to_dict("records")
+    return _OBS_CACHE[sess["id"]]
+
+
+def test_indices(data, scenario):
+    return [i for i in range(len(data)) if scenario_ok(data, i, scenario)]
+
+
+def eval_steps(n):
+    """線上回放問預測的那幾筆（掛上後第 10 分鐘起每 10 分鐘），ML 直接算也用這一份。"""
+    return [k for k in range(n) if k >= 10 and k % EVAL_EVERY_MIN == 0]
+
+
+def replay(make_estimator, data=None, scenario="H", name=None, fold_opts=None, tests=None):
+    """回放情境 scenario 下所有可測的場次，回傳每場的紀錄（t, 預測乾燥時間, 進度, 真值進度）。
+    make_estimator(profile)：profile 見 profile()，另外帶 _session、_fold。name 有給才畫圖、印表。"""
     data = data or all_sessions()
     results = []
-    for i, (sess, m, tr) in enumerate(data):
-        prior = loo_prior(data, i, **PRIOR_MODE)
-        prior["_session"] = sess
+    for i in (tests if tests is not None else test_indices(data, scenario)):
+        sess, m, tr = data[i]
+        f = fold(data, i, scenario, **(fold_opts or {}))
+        prior = dict(f["profile"], _session=sess, _fold=f)
         est = make_estimator(prior)
+        obs = obs_records(sess, m)
         t = m["t_h"].to_numpy()
-        w = m["w"].to_numpy()
-        aux = m[AUX_COLS].to_dict("records")
-        log = []          # (t, t_dry_pred, progress_pred, true_progress)
-        snaps = {}        # 進度 25/50/75% 時的完整預測，用來畫曲線
-        snap_at = {f: f * tr["t_dry"] for f in (0.25, 0.5, 0.75)}
+        steps = set(eval_steps(len(t)))
+        log, snaps = [], {}
+        snap_at = {q: q * tr["t_dry"] for q in (0.25, 0.5, 0.75)}
         for k in range(len(t)):
-            est.update(t[k], w[k], aux[k])
-            if k % EVAL_EVERY_MIN or k < 10:
+            est.update(obs[k])
+            if k not in steps:
                 continue
             p = est.predict()
             log.append((t[k], p.t_dry, p.progress, tr["progress"][k]))
-            for f, ts in snap_at.items():
-                if f not in snaps and t[k] >= ts:
-                    snaps[f] = (t[k], p)
-        results.append(dict(sess=sess, m=m, truth=tr, log=np.array(log), snaps=snaps, prior=prior))
-    plot_results(results, name)
-    print_summary(results, name)
+            for q, ts in snap_at.items():
+                if q not in snaps and t[k] >= ts:
+                    snaps[q] = (t[k], p)
+        results.append(dict(sess=sess, m=m, truth=tr, log=np.array(log), snaps=snaps, prior=prior, est=est))
+    if name:
+        setup_font()
+        OUT_DIR.mkdir(exist_ok=True)
+        plot_results(results, name)
+        print_summary(results, name)
     return results
 
 
@@ -252,3 +362,15 @@ def summarize(per_session: list[dict]) -> dict:
         eta_mae_new=mean(lambda p: p["id"] not in OLD_IDS),
         progress_mae=float(np.nanmean([p["progress_mae"] for p in per_session])) if any(np.isfinite(p["progress_mae"]) for p in per_session) else np.nan,
     )
+
+
+def paired_vs(per_a: list[dict], per_b: list[dict], n_boot=10_000, seed=0) -> dict:
+    """方法 A 和對照組 B 逐場配對比較（ETA MAE）。diff = A − B，負值代表 A 比較準。
+    回傳：場數、A 贏幾場、平均差、以場為單位 bootstrap 的 95% 信賴區間、結論（信賴區間不含 0 才算有差）。"""
+    b = {p["id"]: p["eta_mae"] for p in per_b}
+    d = np.array([p["eta_mae"] - b[p["id"]] for p in per_a if p["id"] in b])
+    rng = np.random.default_rng(seed)
+    boot = d[rng.integers(0, len(d), size=(n_boot, len(d)))].mean(axis=1)
+    lo, hi = np.percentile(boot, [2.5, 97.5])
+    verdict = "較好" if hi < 0 else "較差" if lo > 0 else "差異不明顯"
+    return dict(n=len(d), wins=int((d < 0).sum()), mean_diff=float(d.mean()), ci_lo=float(lo), ci_hi=float(hi), verdict=verdict)

@@ -102,6 +102,45 @@ def ads_ohm(raw, divider_ohm: float, open_count: float, clip: bool = True):
 # EKF 的「ADS 到頂 = 快乾了」門檻。舊版用 100 kΩ 電路的讀值 > 25,500 判斷，換成電阻約 8.4 MΩ；
 # 改用電阻後兩種電路共用同一個門檻，物理意義不變，新電路不用另外調參數。
 ADS_DRY_OHM = float(ads_ohm(25_500, 100_000, 25_800, clip=False))
+# 兩種電路都分辨得出的最大電阻（100 kΩ 電路的上限，約 3.18 MΩ）。給 ML 的 log_ohm 截在這裡，
+# 同一個數字在兩種電路上意思才相同；超過的部分用 ohm_high、ads_dry 兩個旗標表示。
+OHM_COMMON_MAX = float(ohm_max(100_000))
+
+
+def vpd_kpa(temp_c, humi_pct):
+    """水氣壓差（kPa）：飽和水氣壓（Tetens 公式）×（1 − 相對濕度）。"""
+    temp_c, humi_pct = np.asarray(temp_c, dtype=float), np.asarray(humi_pct, dtype=float)
+    return 0.6108 * np.exp(17.27 * temp_c / (temp_c + 237.3)) * (1 - humi_pct / 100)
+
+
+# 每分鐘一筆觀測 obs 的欄位（估計器 update(obs) 收到的就是這些，全部是換算後的值）
+OBS_COLUMNS = ["t_h", "w", "ohm", "log_ohm", "ohm_high", "ads_dry", "touch", "temp", "humi", "vpd", "wind"]
+
+
+def obs_frame(m: pd.DataFrame) -> pd.DataFrame:
+    """load_session 的結果 → 每分鐘的觀測 obs（欄位見 OBS_COLUMNS）。
+
+    ohm     ：不截斷的電阻（Ω），到開路讀值才是 inf（= load_session 的 ohm_full）
+    log_ohm ：log10(min(ohm, OHM_COMMON_MAX))，沒有缺值
+    ohm_high：ohm ≥ OHM_COMMON_MAX；ads_dry：ohm ≥ ADS_DRY_OHM（EKF 的「快乾了」門檻）
+    temp/humi：場內短暫缺值用前一筆補（S2 缺 17 分鐘）；整場沒有（S1）就留 NaN，由使用的模型處理
+    """
+    ohm = m["ohm_full"].to_numpy(dtype=float)
+    temp = m["air_temp_c"].ffill().bfill()
+    humi = m["air_humi_pct"].ffill().bfill()
+    return pd.DataFrame(dict(
+        t_h=m["t_h"].to_numpy(),
+        w=m["w"].to_numpy(),
+        ohm=ohm,
+        log_ohm=np.log10(np.clip(np.nan_to_num(ohm, nan=OHM_COMMON_MAX), 1.0, OHM_COMMON_MAX)),
+        ohm_high=(ohm >= OHM_COMMON_MAX).astype(float),
+        ads_dry=(ohm >= ADS_DRY_OHM).astype(float),
+        touch=m["touch_raw"].to_numpy(dtype=float),
+        temp=temp.to_numpy(dtype=float),
+        humi=humi.to_numpy(dtype=float),
+        vpd=vpd_kpa(temp, humi),
+        wind=m["wind"].to_numpy(dtype=float),
+    ), index=m.index)
 
 # ---------------------------------------------------------------------------
 # 衣物的乾燥基準（使用者在乾了以後實測，讀值含空勾）：
