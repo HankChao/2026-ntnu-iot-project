@@ -12,7 +12,6 @@
 import sys
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -22,7 +21,7 @@ from predict_history_mean import HistoryMean  # noqa: E402
 from predict_kalman import EKF  # noqa: E402
 
 from clothes_predict import evaluate  # noqa: E402
-from clothes_predict.data import OUT_DIR, setup_font  # noqa: E402
+from clothes_predict.data import CSV_DIR, setup_font  # noqa: E402
 
 # EKF 內部消融：只跑 H 情境（有紀錄的 8 場）。乾重先驗來源的比較在 experiment_stage2.py（B2）。
 METHODS = [
@@ -50,8 +49,6 @@ def fan_onset(m):
 
 setup_font()
 data = evaluate.all_sessions()
-bins = np.linspace(0.1, 1.0, 10)
-fig, ax = plt.subplots(figsize=(9, 5))
 rows = []
 tests = evaluate.test_indices(data, "H")
 ads_fired = {}
@@ -74,16 +71,6 @@ for idx, (name, make) in enumerate(METHODS):
     rows += [dict(method=name, **p) for p in per]
     print(f"{name:26} {sm['eta_mae']:8.2f} {sm['eta_mae_nofan']:7.2f} {sm['eta_mae_old']:7.2f} {sm['eta_mae_new']:7.2f} {sm['progress_mae']:8.3f}   "
           + " ".join(f"{v:5.2f}" for v in fan))
-    frac, rel_e = [], []
-    for r in res:
-        log, td = r["log"], r["truth"]["t_dry"]
-        f = log[:, 0] / td
-        ok = (f >= evaluate.EVAL_FROM) & (f <= evaluate.EVAL_TO)
-        frac += list(f[ok]); rel_e += list(np.abs(np.clip(log[ok, 1], 0, 5 * td) - td) / td)
-    frac, rel_e = np.array(frac), np.array(rel_e)
-    idx_b = np.digitize(frac, bins)
-    ys = [np.mean(rel_e[idx_b == i]) if np.any(idx_b == i) else np.nan for i in range(1, len(bins))]
-    ax.plot((bins[:-1] + bins[1:]) / 2, ys, marker="o", label=name)
 
 # 每場 ETA MAE（方法 × 場次），場次少，看每場比看平均可靠
 table = pd.DataFrame(rows)
@@ -95,15 +82,6 @@ for s, m, tr in (data[i] for i in tests):
     t = ads_fired[s["id"]]
     when = "未觸發" if t is None else f"{t:5.2f}h（進度真值 {np.interp(t, m['t_h'], tr['progress']):.2f}）"
     print(f"  {s['id']:10} {when} / {tr['t_dry']:.2f}h")
-table.to_csv(OUT_DIR / "compare_methods_sessions.csv", index=False)
-
-ax.set_xlabel("經過時間 / 實際乾燥時間")
-ax.set_ylabel("預測乾燥時間相對誤差（越低越好）")
-ax.set_ylim(0, 1.5)
-ax.grid(alpha=0.3)
-ax.legend(fontsize=7)
-ax.set_title(f"EKF 消融（情境 H，{len(tests)} 場）")
-fig.tight_layout()
-out = OUT_DIR / "compare_methods.png"
-fig.savefig(out, dpi=110)
-print(out)
+CSV_DIR.mkdir(parents=True, exist_ok=True)
+table.to_csv(CSV_DIR / "compare_methods_sessions.csv", index=False)
+print(CSV_DIR / "compare_methods_sessions.csv")

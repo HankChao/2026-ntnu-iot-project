@@ -9,7 +9,9 @@ import numpy as np
 import pandas as pd
 
 DATA_DIR = Path(os.environ.get("CLOTHES_DATA_DIR") or Path(__file__).resolve().parents[2] / "data")
-OUT_DIR = Path(__file__).resolve().parents[2] / "out"
+OUT_DIR = Path(__file__).resolve().parents[2] / "out"       # 說明實驗結果的圖（A_*.png、B*_*.png）
+CSV_DIR = OUT_DIR / "csv"                                   # 實驗的數字
+DEBUG_DIR = OUT_DIR / "debug"                               # 除錯用的圖（原始資料、單一方法的回放）
 
 
 def setup_font() -> None:

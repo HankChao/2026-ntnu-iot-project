@@ -13,7 +13,7 @@
 選模型規則（事先定好）：5 個 ML 在 H、N0、N1 各自依平均 ETA MAE 排名，平均名次最小者為最佳；
     平手時選比較簡單的（Ridge < 隨機森林 < LightGBM < XGBoost < GP）。
 
-輸出（out/）：ml_summary.csv、ml_sessions.csv、ml_{H,N0,N1}_sessions.csv、compare_ml_methods.png、best_ml.json
+輸出：out/B1_methods.png；out/csv/ml_summary.csv、ml_sessions.csv、ml_{H,N0,N1}_sessions.csv、best_ml.json
 """
 import sys
 from pathlib import Path
@@ -33,7 +33,7 @@ from predict_kalman import EKF  # noqa: E402
 from predict_linear import LinearExtrap  # noqa: E402
 
 from clothes_predict import evaluate  # noqa: E402
-from clothes_predict.data import OUT_DIR, setup_font  # noqa: E402
+from clothes_predict.data import CSV_DIR, OUT_DIR, setup_font  # noqa: E402
 from clothes_predict.evaluate import SCENARIO_NAMES, SCENARIOS  # noqa: E402
 
 SEEDS = [0, 1, 2, 3, 4]
@@ -60,7 +60,7 @@ def rel_curve(results, bins):
 
 
 setup_font()
-OUT_DIR.mkdir(exist_ok=True)
+CSV_DIR.mkdir(parents=True, exist_ok=True)
 data = evaluate.all_sessions()
 bins = np.linspace(0.1, 1.0, 10)
 mid = (bins[:-1] + bins[1:]) / 2
@@ -117,7 +117,7 @@ for ax, sc in zip(axes, SCENARIOS):
     wide = wide.set_index("method")[ids]
     print("\n  每場 ETA MAE（小時）")
     print("  " + wide.round(2).to_string().replace("\n", "\n  "))
-    wide.to_csv(OUT_DIR / f"ml_{sc}_sessions.csv")
+    wide.to_csv(CSV_DIR / f"ml_{sc}_sessions.csv")
     ax.set_title(f"{sc}：{SCENARIO_NAMES[sc]}（{len(tests)} 場）")
     ax.set_xlabel("經過時間 / 實際乾燥時間")
     ax.grid(alpha=0.3)
@@ -134,16 +134,17 @@ best = ranks.index[0]
 print("\n==== 選模型（各情境依平均 ETA MAE 排名）====")
 print(ranks.drop(columns="簡單順序").to_string())
 print(f"最佳 ML：{best}")
-(OUT_DIR / "best_ml.json").write_text(json.dumps(dict(best=best, mean_rank=ranks["平均名次"].to_dict()),
+(CSV_DIR / "best_ml.json").write_text(json.dumps(dict(best=best, mean_rank=ranks["平均名次"].to_dict()),
                                                  ensure_ascii=False, indent=2))
 
-sm_df.to_csv(OUT_DIR / "ml_summary.csv", index=False)
-pd.DataFrame(per_rows).to_csv(OUT_DIR / "ml_sessions.csv", index=False)
+sm_df.to_csv(CSV_DIR / "ml_summary.csv", index=False)
+pd.DataFrame(per_rows).to_csv(CSV_DIR / "ml_sessions.csv", index=False)
 axes[0].set_ylabel("預測乾燥時間相對誤差（越低越好）")
 axes[0].set_ylim(0, 1.5)
 axes[-1].legend(fontsize=8)
 fig.suptitle("實驗 B1：方法比較 × 三種情境（實線 EKF、點線基準、虛線 ML）")
 fig.tight_layout()
-fig.savefig(OUT_DIR / "compare_ml_methods.png", dpi=110)
-for f in ("ml_summary.csv", "ml_sessions.csv", "compare_ml_methods.png", "best_ml.json"):
-    print(OUT_DIR / f)
+fig.savefig(OUT_DIR / "B1_methods.png", dpi=110)
+print(OUT_DIR / "B1_methods.png")
+for f in ("ml_summary.csv", "ml_sessions.csv", "best_ml.json"):
+    print(CSV_DIR / f)

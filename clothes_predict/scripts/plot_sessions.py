@@ -8,10 +8,10 @@ uv run python scripts/plot_sessions.py
 import matplotlib.pyplot as plt
 import numpy as np
 
-from clothes_predict.data import OUT_DIR, SESSIONS, load_session, setup_font
+from clothes_predict.data import DEBUG_DIR as OUT_DIR, SESSIONS, load_session, setup_font
 
 setup_font()
-OUT_DIR.mkdir(exist_ok=True)
+OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def norm(s, lo, hi):

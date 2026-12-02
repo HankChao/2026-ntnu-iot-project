@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .data import COUNTS_PER_GRAM, GARMENTS, OUT_DIR, SESSIONS, TARE_COUNT, load_session, obs_frame, setup_font, vpd_kpa
+from .data import COUNTS_PER_GRAM, DEBUG_DIR, GARMENTS, SESSIONS, TARE_COUNT, load_session, obs_frame, setup_font, vpd_kpa
 
 DRY_LEVEL = 0.95
 DRY_HOLD_MIN = 10   # 進度要連續這麼多分鐘 >= DRY_LEVEL 才算乾（避開雜訊）
@@ -250,7 +250,7 @@ def replay(make_estimator, data=None, scenario="H", name=None, fold_opts=None, t
         results.append(dict(sess=sess, m=m, truth=tr, log=np.array(log), snaps=snaps, prior=prior, est=est))
     if name:
         setup_font()
-        OUT_DIR.mkdir(exist_ok=True)
+        DEBUG_DIR.mkdir(parents=True, exist_ok=True)
         plot_results(results, name)
         print_summary(results, name)
     return results
@@ -321,7 +321,7 @@ def plot_results(results, name):
         ax.set_xlabel("掛上後經過時間（小時）")
     fig.suptitle(name, fontsize=13)
     fig.tight_layout()
-    out = OUT_DIR / f"predict_{name}.png"
+    out = DEBUG_DIR / f"predict_{name}.png"
     fig.savefig(out, dpi=100)
     plt.close(fig)
     print(out)

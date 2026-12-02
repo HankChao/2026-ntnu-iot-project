@@ -28,7 +28,7 @@ from scipy.stats import spearmanr
 from sklearn.isotonic import IsotonicRegression
 
 from clothes_predict import evaluate
-from clothes_predict.data import OUT_DIR, ohm_max, session_divider, setup_font
+from clothes_predict.data import CSV_DIR, DEBUG_DIR, OUT_DIR, ohm_max, session_divider, setup_font
 
 SMOOTH = 9
 SENS_OK = 2.0
@@ -41,7 +41,8 @@ LABEL = {**{k: v[0] for k, v in SENSORS.items()}, "log_ohm_rel": "電阻（減�
 STATUS = ["飽和", "太平", "反向", "有效"]   # 熱圖顏色順序
 
 setup_font()
-OUT_DIR.mkdir(exist_ok=True)
+for _d in (OUT_DIR, CSV_DIR, DEBUG_DIR):
+    _d.mkdir(parents=True, exist_ok=True)
 data = evaluate.all_sessions()
 
 
@@ -227,9 +228,9 @@ for garment, idx in groups.items():
                                                lo=lo, hi=hi, mae=float(err[sel].mean()), n=int(sel.sum())))
 cross_df = pd.DataFrame(cross_rows)
 
-bins_df.to_csv(OUT_DIR / "sensor_bins.csv", index=False)
-ranges_df.merge(sat_df, on=["id", "garment", "circuit"], how="left").to_csv(OUT_DIR / "sensor_ranges.csv", index=False)
-cross_df.to_csv(OUT_DIR / "sensor_cross.csv", index=False)
+bins_df.to_csv(CSV_DIR / "sensor_bins.csv", index=False)
+ranges_df.merge(sat_df, on=["id", "garment", "circuit"], how="left").to_csv(CSV_DIR / "sensor_ranges.csv", index=False)
+cross_df.to_csv(CSV_DIR / "sensor_cross.csv", index=False)
 
 # ---------------------------------------------------------------------------
 # 終端摘要
@@ -307,7 +308,7 @@ for row, (s, m, tr) in zip(axes, data):
 for ax in axes[-1]:
     ax.set_xlabel("重量進度 p（綠：有效、紅：反向、灰：飽和）")
 fig.tight_layout()
-fig.savefig(OUT_DIR / "sensor_ranges.png", dpi=90)
+fig.savefig(DEBUG_DIR / "sensor_ranges.png", dpi=90)
 plt.close(fig)
 
 # 熱圖：感測器 × 場次 × p 格的狀態，加上跨場 MAE
@@ -344,7 +345,7 @@ ax.set_title("跨場一致性：留一場預測 p 的 MAE", fontsize=10)
 ax.set_xlabel("重量進度 p")
 fig.colorbar(im, ax=ax, fraction=0.04)
 fig.tight_layout()
-fig.savefig(OUT_DIR / "sensor_heatmap.png", dpi=100)
+fig.savefig(OUT_DIR / "A_sensor_ranges.png", dpi=100)
 plt.close(fig)
 
 # 訊號 vs 含水率（布本身乾重已知的衣物），是之後「log Ω → MC」對照曲線的雛形
@@ -363,7 +364,9 @@ for row, garment in zip(axes, garments):
         ax.grid(alpha=0.3)
         ax.legend(fontsize=7)
 fig.tight_layout()
-fig.savefig(OUT_DIR / "sensor_vs_mc.png", dpi=100)
+fig.savefig(DEBUG_DIR / "sensor_vs_mc.png", dpi=100)
 plt.close(fig)
-for f in ("sensor_ranges.png", "sensor_heatmap.png", "sensor_vs_mc.png", "sensor_ranges.csv", "sensor_bins.csv", "sensor_cross.csv"):
-    print(OUT_DIR / f)
+print(OUT_DIR / "A_sensor_ranges.png")
+for f in ("sensor_ranges.csv", "sensor_bins.csv", "sensor_cross.csv"):
+    print(CSV_DIR / f)
+print(f"除錯圖：{DEBUG_DIR / 'sensor_ranges.png'}、{DEBUG_DIR / 'sensor_vs_mc.png'}")

@@ -4,10 +4,10 @@ uv run python scripts/plot_raw.py
 """
 import matplotlib.pyplot as plt
 
-from clothes_predict.data import OUT_DIR, list_files, load, setup_font
+from clothes_predict.data import DEBUG_DIR as OUT_DIR, list_files, load, setup_font
 
 setup_font()
-OUT_DIR.mkdir(exist_ok=True)
+OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 for path in list_files():
     df = load(path)
