@@ -24,18 +24,19 @@ from predict_kalman import EKF  # noqa: E402
 from clothes_predict import evaluate  # noqa: E402
 from clothes_predict.data import OUT_DIR, setup_font  # noqa: E402
 
-# (名稱, 建立估計器, 先驗是否只用同一件衣物)
+# (名稱, 建立估計器, 失水量先驗是否只用同一件衣物, 乾重先驗來源)
 METHODS = [
-    ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True), True),
-    ("EKF 兩段式 風+ADS 乾重先驗", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True),
-    ("EKF 兩段式 風+ADS 先驗不分", lambda p: EKF(p, "twophase", "inflate", True), False),
-    ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True), True),
-    ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False), True),
-    ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False), True),
-    ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False), True),
-    ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True), True),
-    ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False), True),
-    ("歷史平均（現行做法）", HistoryMean, True),
+    ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True), True, "measured"),
+    ("EKF 兩段式 風+ADS 乾重先驗(量乾重)", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True, "measured"),
+    ("EKF 兩段式 風+ADS 乾重先驗(歷史)", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True, "history"),
+    ("EKF 兩段式 風+ADS 先驗不分", lambda p: EKF(p, "twophase", "inflate", True), False, "measured"),
+    ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True), True, "measured"),
+    ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False), True, "measured"),
+    ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False), True, "measured"),
+    ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False), True, "measured"),
+    ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True), True, "measured"),
+    ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False), True, "measured"),
+    ("歷史平均", HistoryMean, True, "measured"),
 ]
 
 
@@ -70,8 +71,8 @@ bins = np.linspace(0.1, 1.0, 10)
 fig, ax = plt.subplots(figsize=(9, 5))
 rows = []
 print(f"{'方法':26} {'ETA MAE':>8} {'排除S4':>7} {'S1–S5':>7} {'S6–S10':>7} {'進度MAE':>8}   S4 開風扇後 +15/+30/+60 分（實際 {data[3][2]['t_dry']:.2f}h）")
-for idx, (name, make, same_garment) in enumerate(METHODS):
-    evaluate.PRIOR_MODE["same_garment"] = same_garment
+for idx, (name, make, same_garment, dry) in enumerate(METHODS):
+    evaluate.PRIOR_MODE.update(same_garment=same_garment, dry=dry)
     res = evaluate.replay(tracking(make) if idx == 0 else make, data, name)
     fan = []
     for r in res:

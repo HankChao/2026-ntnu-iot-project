@@ -67,20 +67,39 @@ def all_sessions():
     return data
 
 
-def loo_prior(data, i, same_garment=True) -> dict:
+MEASURED_WD_SD = 6.0   # 事先量乾重時的不確定性（g）：夾子重量各衣物差約 5 g，加上空勾漂移
+
+
+def measured_dry(garment) -> float | None:
+    """「掛之前先量不含夾子的乾重」時，估計的含夾乾重（g）。
+    夾子重量用「其他衣物」實測的平均（模擬新衣物還不知道自己的夾子偏移）。沒量過的衣物回 None。"""
+    g = GARMENTS.get(garment)
+    clips = [o["dry_with_clip"] - o["dry_cloth"] for name, o in GARMENTS.items() if name != garment]
+    if g is None or not clips:
+        return None
+    return (g["dry_cloth"] + float(np.mean(clips)) - TARE_COUNT) / COUNTS_PER_GRAM
+
+
+def loo_prior(data, i, same_garment=True, dry="measured") -> dict:
     """留一法先驗（相當於衣物歷史紀錄，不是訓練模型），單位公克。
 
-    same_garment=True：只用同一件衣物的其他場次；沒有紀錄時才退回所有其他場次的平均，標準差放寬到 40%。
-    另外附上乾重先驗 wd / wd_sd（同衣物其他場次的乾燥平台），給 EKF 的「乾重先驗」變體用；沒有紀錄時為 None。
+    same_garment=True：失水量先驗只用同一件衣物的其他場次；沒有紀錄時才退回所有其他場次的平均，標準差放寬到 40%。
+    乾重先驗 wd / wd_sd（給 EKF 的乾重先驗、特徵式模型、直線外推用）：
+        dry="measured"：有量過不含夾乾重的衣物用 measured_dry()，第一次晾也有；沒量過的退回 history
+        dry="history" ：同衣物其他場次的乾燥平台，第一次晾沒有
+        都沒有時為 None。
     """
     garment = data[i][0]["garment"]
     same = [j for j, d in enumerate(data) if j != i and d[0]["garment"] == garment]
     others = [j for j in range(len(data)) if j != i]
-    pr = dict(wd=None, wd_sd=None, train_ids=[data[j][0]["id"] for j in others])
-    if same:
+    pr = dict(wd=None, wd_sd=None, wd_source=None, train_ids=[data[j][0]["id"] for j in others])
+    wd = measured_dry(garment) if dry == "measured" else None
+    if wd is not None:
+        pr.update(wd=wd, wd_sd=MEASURED_WD_SD, wd_source="量乾重")
+    elif same:
         ends = np.array([data[j][2]["w_end"] for j in same])
         # 空勾漂移（±9 g）是乾重先驗的主要不確定性，至少給 5 g
-        pr.update(wd=float(ends.mean()), wd_sd=max(float(ends.std()), 5.0))
+        pr.update(wd=float(ends.mean()), wd_sd=max(float(ends.std()), 5.0), wd_source=f"同衣物 {len(same)} 場的乾平台")
     if same_garment and same:
         loss = np.array([data[j][2]["loss"] for j in same])
         mean = float(loss.mean())
@@ -93,7 +112,7 @@ def loo_prior(data, i, same_garment=True) -> dict:
     return pr
 
 
-PRIOR_MODE = dict(same_garment=True)
+PRIOR_MODE = dict(same_garment=True, dry="measured")
 
 
 def replay(make_estimator, data=None, name="method"):

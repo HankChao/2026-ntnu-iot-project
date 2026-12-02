@@ -6,10 +6,9 @@
 （evaluate.session_metrics：實際乾燥時間 20%~90% 期間的 ETA MAE、@25/50/75% 誤差）。單位公克。
 
 | #   | 方法               | 跨場訓練 | 作法 |
-| B0a | EKF 兩段式＋風＋ADS  | 否 | 基準（失水量先驗） |
-| B0c | EKF 同上，乾重先驗   | 否 | 基準（compare_methods 裡最好的變體） |
-| B0b | 歷史平均            | 否 | 現行做法 |
-| B1  | 直線外推            | 否 | 最近 60 分鐘斜率外推到「先驗失水量 × 95%」 |
+| B0  | EKF 兩段式＋風＋ADS  | 否 | 基準，乾重先驗（compare_methods 裡最好的變體） |
+| B0b | 歷史平均            | 否 | 同衣物過去的乾燥時間平均 |
+| B1  | 直線外推            | 否 | 最近 60 分鐘斜率外推到「乾重 + 5% 的水」（沒有乾重時用「先驗失水量 × 95%」） |
 | B2  | Newton 擬合         | 否 | W = Wd + (W0 − Wd)·e^(−kt)，加失水量先驗（= predict_curve_fit --model exp） |
 | B3  | Page 擬合           | 否 | W = Wd + (W0 − Wd)·e^(−k·tⁿ)，加失水量先驗 |
 | B4  | Ridge              | 是 | 特徵 → 剩餘時間 |
@@ -18,6 +17,10 @@
 | B7  | LightGBM           | 是 | num_leaves 8 |
 | B8  | 高斯過程回歸（GP）   | 是 | 常數 × RBF（每個特徵各自的長度）＋白雜訊 |
 | B9  | 特徵重要度          |    | 隨機森林與 LightGBM 的重要度（各折平均） |
+
+所有方法拿到同樣的先驗（evaluate.loo_prior，dry="measured"）：抹布、運動衫假設掛之前量過不含夾子的乾重，
+夾子重量用另一件衣物實測的值（模擬新衣物）；運動長褲、短褲沒量過，沒有乾重先驗。特徵式模型的 rem_wd、
+直線外推、EKF 的乾重都來自這個先驗。
 
 驗證（避免偷看答案）：
 - 留一場：測試場不進訓練，也不進任何先驗。訓練場的特徵所用的先驗，也是「排除測試場與它自己」算的。每一折印出訓練場次。
@@ -80,10 +83,11 @@ MIN_SAMPLES = 10     # 掛上後前 10 分鐘不預測（和 replay 一樣）
 # B1 直線外推
 # ---------------------------------------------------------------------------
 class LinearExtrap:
-    """最近 60 分鐘的斜率外推，直到失水量達到「先驗失水量 × 95%」。不估乾重，所以進度用先驗失水量算。"""
+    """最近 60 分鐘的斜率外推，直到剩下 5% 的水。有乾重先驗時「乾」= 乾重 + 5% × (W0 − 乾重)，
+    沒有時用「先驗失水量 × 95%」。"""
 
     def __init__(self, prior):
-        self.L = prior["loss"]
+        self.L, self.wd = prior["loss"], prior.get("wd")
         self.t, self.w = [], []
 
     def update(self, t, w, aux=None):
@@ -93,17 +97,18 @@ class LinearExtrap:
     def predict(self):
         t, w = np.array(self.t), np.array(self.w)
         w0 = float(np.median(w[:5]))
+        L = w0 - self.wd if self.wd is not None and w0 > self.wd else self.L
         k = max(SKIP, len(t) - 60)
         slope = np.polyfit(t[k:], w[k:], 1)[0] if len(t) - k >= 5 else np.nan
         w_now = float(np.median(w[-5:]))
-        left = w_now - (w0 - DRY_LEVEL * self.L)
+        left = w_now - (w0 - DRY_LEVEL * L)
         if left <= 0:
             t_rem = 0.0
         elif not np.isfinite(slope) or slope >= -1e-6:
             t_rem = np.inf
         else:
             t_rem = left / -slope
-        return Prediction((w0 - w_now) / self.L, t[-1] + t_rem, w0 - self.L)
+        return Prediction((w0 - w_now) / L, t[-1] + t_rem, w0 - L)
 
 
 # ---------------------------------------------------------------------------
@@ -284,9 +289,8 @@ def feature_method(name):
 
 
 METHODS = [
-    ("B0a EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True)),
-    ("B0c EKF 兩段式 風+ADS 乾重先驗", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True)),
-    ("B0b 歷史平均（現行做法）", HistoryMean),
+    ("B0 EKF", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True)),
+    ("B0b 歷史平均", HistoryMean),
     ("B1 直線外推", LinearExtrap),
     ("B2 Newton 擬合", lambda p: CurveFit(p, "exp", True)),
     ("B3 Page 擬合", PageFit),
@@ -325,7 +329,7 @@ for name, make in METHODS:
     b = np.digitize(frac, bins)
     ys = [np.mean(rel[b == i]) if np.any(b == i) else np.nan for i in range(1, len(bins))]
     style = "-" if name.startswith("B0") else "--" if int(name[1]) >= 4 else ":"
-    ax.plot((bins[:-1] + bins[1:]) / 2, ys, marker="o", ls=style, label=name)
+    ax.plot((bins[:-1] + bins[1:]) / 2, ys, marker="o", ls=style, lw=2.6 if name == "B0 EKF" else 1.4, label=name)
 
 per_df = pd.DataFrame(per_rows)
 wide = per_df.pivot(index="method", columns="id", values="eta_mae").reindex([m[0] for m in METHODS])[ids]
