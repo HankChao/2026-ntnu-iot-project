@@ -6,7 +6,7 @@
     ETA MAE：|預測乾燥時間 - 實際| 的平均（小時）
     相對誤差：同上除以實際乾燥時間
     進度 MAE：線上估計進度和真值的平均差
-另外列出 S4（有開電風扇）在「最後一次開風扇後 15/30/60 分鐘」的預測：
+另外分開列出舊 5 場（參數是看它們調的）與 S6 以後（參數凍結後的外部驗證），以及 S4（有開電風扇）在「最後一次開風扇後 15/30/60 分鐘」的預測：
 開風扇前不可能知道之後會開，所以看的是開了以後多快修正。
 """
 import sys
@@ -14,6 +14,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent))
 from predict_curve_fit import CurveFit  # noqa: E402
@@ -26,12 +27,11 @@ from clothes_predict.data import OUT_DIR, setup_font  # noqa: E402
 # (名稱, 建立估計器, 先驗是否只用同一件衣物)
 METHODS = [
     ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True), True),
+    ("EKF 兩段式 風+ADS 乾重先驗", lambda p: EKF(p, "twophase", "inflate", True, wd_prior=True), True),
     ("EKF 兩段式 風+ADS 先驗不分", lambda p: EKF(p, "twophase", "inflate", True), False),
     ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True), True),
     ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False), True),
-    ("EKF 兩段式 風gain", lambda p: EKF(p, "twophase", "gain", False), True),
     ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False), True),
-    ("EKF 兩段式 純重量 先驗不分", lambda p: EKF(p, "twophase", "off", False), False),
     ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False), True),
     ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True), True),
     ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False), True),
@@ -49,16 +49,30 @@ def fan_onset(m):
             onset = t[k]
     return onset
 
+
+# 記錄每場 EKF 的 ADS 觀測在什麼時候觸發（只看第一個方法）
+ads_fired = {}
+
+
+def tracking(make):
+    def wrap(prior):
+        est = make(prior)
+        ads_fired[prior["_session"]["id"]] = est
+        return est
+    return wrap
+
+
 setup_font()
 data = evaluate.all_sessions()
 evaluate.plot_results = lambda *a, **k: None   # 這裡不畫各方法的大圖
 evaluate.print_summary = lambda *a, **k: None
 bins = np.linspace(0.1, 1.0, 10)
 fig, ax = plt.subplots(figsize=(9, 5))
-print(f"{'方法':24} {'ETA MAE(h)':>10} {'排除S4':>7} {'相對誤差':>8} {'進度MAE':>8}   S4 開風扇後 +15/+30/+60 分的預測（實際 4.90h）")
-for name, make, same_garment in METHODS:
+rows = []
+print(f"{'方法':26} {'ETA MAE':>8} {'排除S4':>7} {'S1–S5':>7} {'S6–S10':>7} {'進度MAE':>8}   S4 開風扇後 +15/+30/+60 分（實際 {data[3][2]['t_dry']:.2f}h）")
+for idx, (name, make, same_garment) in enumerate(METHODS):
     evaluate.PRIOR_MODE["same_garment"] = same_garment
-    res = evaluate.replay(make, data, name)
+    res = evaluate.replay(tracking(make) if idx == 0 else make, data, name)
     fan = []
     for r in res:
         on = fan_onset(r["m"]) if r["sess"].get("fan") else None
@@ -67,28 +81,40 @@ for name, make, same_garment in METHODS:
             for dt in (0.25, 0.5, 1.0):
                 k = min(np.searchsorted(log[:, 0], on + dt), len(log) - 1)
                 fan.append(log[k, 1])
-    abs_e, rel_e, prog_e, frac, nofan = [], [], [], [], []
+    per = [evaluate.session_metrics(r) for r in res]
+    sm = evaluate.summarize(per)
+    rows += [dict(method=name, **p) for p in per]
+    print(f"{name:26} {sm['eta_mae']:8.2f} {sm['eta_mae_nofan']:7.2f} {sm['eta_mae_old']:7.2f} {sm['eta_mae_new']:7.2f} {sm['progress_mae']:8.3f}   "
+          + " ".join(f"{v:5.2f}" for v in fan))
+    frac, rel_e = [], []
     for r in res:
         log, td = r["log"], r["truth"]["t_dry"]
         f = log[:, 0] / td
-        ok = (f >= 0.2) & (f <= 0.9)
-        e = np.abs(np.clip(log[:, 1], 0, 5 * td) - td)
-        abs_e += list(e[ok]); rel_e += list(e[ok] / td); frac += list(f[ok])
-        if not r["sess"].get("fan"):
-            nofan += list(e[ok])
-        prog_e += list(np.abs(np.clip(log[ok, 2], 0, 1.5) - log[ok, 3]))
-    print(f"{name:24} {np.mean(abs_e):10.2f} {np.mean(nofan):7.2f} {np.mean(rel_e):8.0%} {np.mean(prog_e):8.3f}   "
-          + " ".join(f"{v:5.2f}" for v in fan))
+        ok = (f >= evaluate.EVAL_FROM) & (f <= evaluate.EVAL_TO)
+        frac += list(f[ok]); rel_e += list(np.abs(np.clip(log[ok, 1], 0, 5 * td) - td) / td)
     frac, rel_e = np.array(frac), np.array(rel_e)
-    idx = np.digitize(frac, bins)
-    ys = [np.mean(rel_e[idx == i]) if np.any(idx == i) else np.nan for i in range(1, len(bins))]
+    idx_b = np.digitize(frac, bins)
+    ys = [np.mean(rel_e[idx_b == i]) if np.any(idx_b == i) else np.nan for i in range(1, len(bins))]
     ax.plot((bins[:-1] + bins[1:]) / 2, ys, marker="o", label=name)
+
+# 每場 ETA MAE（方法 × 場次），場次少，看每場比看平均可靠
+table = pd.DataFrame(rows)
+wide = table.pivot(index="method", columns="id", values="eta_mae").reindex([m[0] for m in METHODS])[[d[0]["id"] for d in data]]
+print("\n每場 ETA MAE（小時；實際乾燥時間 20%~90% 期間）")
+print(wide.round(2).to_string())
+print("\nEKF 兩段式 風+ADS 的 ADS 觀測觸發時間（掛上後小時數 / 實際乾燥時間）")
+for s, m, tr in data:
+    t = ads_fired[s["id"]].ads_t
+    when = "未觸發" if t is None else f"{t:5.2f}h（進度真值 {np.interp(t, m['t_h'], tr['progress']):.2f}）"
+    print(f"  {s['id']:10} {when} / {tr['t_dry']:.2f}h")
+table.to_csv(OUT_DIR / "compare_methods_sessions.csv", index=False)
+
 ax.set_xlabel("經過時間 / 實際乾燥時間")
 ax.set_ylabel("預測乾燥時間相對誤差（越低越好）")
 ax.set_ylim(0, 1.5)
 ax.grid(alpha=0.3)
-ax.legend()
-ax.set_title("各方法比較（5 場；先驗用留一法）")
+ax.legend(fontsize=7)
+ax.set_title(f"各方法比較（{len(data)} 場；先驗用留一法）")
 fig.tight_layout()
 out = OUT_DIR / "compare_methods.png"
 fig.savefig(out, dpi=110)

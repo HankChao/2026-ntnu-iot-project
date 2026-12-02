@@ -21,7 +21,7 @@ from clothes_predict.evaluate import DRY_LEVEL, Prediction, replay
 from clothes_predict.models import exp_m, exp_time_to, twophase_m, twophase_time_to
 
 MC_RATIO = 0.2
-MEAS_SD = 1500.0   # 不是感測器雜訊，是「模型誤差」：殘差有漂移、跳階且前後相關，設太小會讓先驗完全沒作用
+MEAS_SD = 3.8      # g（舊版 1500 counts）。 不是感測器雜訊，是「模型誤差」：殘差有漂移、跳階且前後相關，設太小會讓先驗完全沒作用
 FORGET_H = 3.0     # 遺忘：越舊的點權重越低（e 倍 / 3 小時），讓擬合跟上速率變化
 SKIP = 5  # 掛上後前 5 分鐘還在晃
 
@@ -47,7 +47,7 @@ class CurveFit:
         t = np.array(self.t[SKIP:]) - self.t[SKIP]
         w = np.array(self.w[SKIP:])
         L, sd = self.prior["loss"], self.prior["loss_sd"]
-        lr0 = np.log(3000.0 if self.model == "twophase" else 0.25)
+        lr0 = np.log(7.6 if self.model == "twophase" else 0.25)
         weight = np.exp(-(t[-1] - t) / FORGET_H / 2)  # 殘差乘 sqrt(權重)
 
         def resid(theta):

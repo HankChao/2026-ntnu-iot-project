@@ -2,7 +2,7 @@
 
     uv run python scripts/detect_sessions.py
 
-只用正式環境也拿得到的資料：每分鐘一筆的 hx711、touch（中位數）。
+只用正式環境也拿得到的資料：每分鐘一筆的 hx711（換成公克）、touch（中位數）。
 規則（都在 1 分鐘中位數上）：
     比較「前 5 分鐘中位數」和「跳過 SETTLE 分鐘後的 5 分鐘中位數」（剛掛上會晃好幾分鐘）
     掛上：高出 HANG_JUMP 以上，而且後面那 5 分鐘的 IQR 很小（穩定了，不是手還抓著）
@@ -17,22 +17,22 @@
 import numpy as np
 import pandas as pd
 
-from clothes_predict.data import DATA_DIR, HX711_FAIL_BELOW, SESSIONS, list_files, load
+from clothes_predict.data import HX711_FAIL_BELOW, SESSIONS, list_files, load, to_grams
 
-HANG_JUMP = 10_000      # counts；抹布濕重約 +25k，手碰約 ±5k
+HANG_JUMP = 25.0        # g（舊版 10,000 counts）；濕抹布約 +65 g，手碰約 ±13 g
 HOLD_MIN = 5
 SETTLE = 3
-STABLE_IQR = 5_000
+STABLE_IQR = 12.7       # g
 EVENT_GAP = 10
 TOUCH_JUMP = 8_000
-WET_SLOPE = -1_000      # counts/h，掛上後 30 分鐘斜率比這個更負 → 濕衣服
+WET_SLOPE = -2.5        # g/h，掛上後 30 分鐘斜率比這個更負 → 濕衣服
 
 files = [p for p in list_files() if "0101_20261115-0811" not in p.name]  # 重疊的檔案跳過
 for path in files:
     df = load(path)
     df.loc[df["hx711_raw"] < HX711_FAIL_BELOW, "hx711_raw"] = np.nan
     m = df.resample("1min").median().dropna(subset=["hx711_raw"])
-    w, touch = m["hx711_raw"].to_numpy(), m["touch_raw"].to_numpy()
+    w, touch = to_grams(m["hx711_raw"]).to_numpy(), m["touch_raw"].to_numpy()
     print(f"== {path.name}")
     cands = []
     for k in range(2, len(w) - SETTLE - HOLD_MIN):  # 檔案開頭不足 5 分鐘也比
@@ -58,9 +58,9 @@ for path in files:
             kind = "開始晾"
         else:
             kind = "收下" if jump < 0 else "掛上乾衣/不確定"
-        extra = f" 30分斜率 {slope:+.0f}/h"
+        extra = f" 30分斜率 {slope:+.1f} g/h"
         out.append((m.index[k], kind, jump))
-        print(f"   {m.index[k]:%m-%d %H:%M} {kind:8} {jump:+8.0f}  碰觸={'是' if touched else '否'}{extra}")
+        print(f"   {m.index[k]:%m-%d %H:%M} {kind:8} {jump:+7.1f} g  碰觸={'是' if touched else '否'}{extra}")
     events = out
     manual = [s for s in SESSIONS if s["file"] == path.name]
     for s in manual:

@@ -5,8 +5,11 @@
     est.update(t_h, w, aux)         # 每收到一筆就呼叫；aux = dict(wind, ads1115_raw, touch_raw, air_temp_c, air_humi_pct)，用不到可以忽略
     est.predict() -> Prediction     # 任何時間都可以問
 
-「乾」的定義（離線真值）：重量進度 >= DRY_LEVEL，進度用整段資料的 W0、W_end 算。
-線上預測時不知道 W_end，要靠模型估計乾重 Wd。
+「乾」的定義（離線真值）：重量進度 >= DRY_LEVEL 而且持續 DRY_HOLD_MIN 分鐘，進度用整段資料的 W0、W_end 算。
+W_end 用每場最後 30 分鐘的平台（每場最後都乾了）。實測的乾燥基準（data.GARMENTS）不直接當 W_end：
+HX711 空勾會漂移（S1 時期空勾約 103k，比校正低 2.8k），用固定讀值會讓舊場次的失水量少算一成以上。
+實測基準用在：含水率 MC 的分母（布本身乾重）、以及「平台 − 基準」當作空勾漂移的指標。
+線上預測時不知道 W_end，要靠模型估計乾重 Wd。單位一律公克。
 """
 from __future__ import annotations
 
@@ -14,11 +17,14 @@ from dataclasses import dataclass, field
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 
-from .data import OUT_DIR, SESSIONS, load_session, setup_font
+from .data import COUNTS_PER_GRAM, GARMENTS, OUT_DIR, SESSIONS, TARE_COUNT, load_session, setup_font
 
 DRY_LEVEL = 0.95
-WIND_ON = 800  # wind（每分鐘 hx711 IQR）超過這個值視為有風
+DRY_HOLD_MIN = 10   # 進度要連續這麼多分鐘 >= DRY_LEVEL 才算乾（避開雜訊）
+WIND_ON = 2.0       # wind（每分鐘 hx711 IQR，公克；舊門檻 800 counts）超過這個值視為有風
+AUX_COLS = ["wind", "ads1115_raw", "ohm", "ohm_full", "log_ohm", "ads_open", "touch_raw", "air_temp_c", "air_humi_pct"]
 EVAL_EVERY_MIN = 10
 
 
@@ -33,38 +39,58 @@ class Prediction:
     past_w: np.ndarray = field(default_factory=lambda: np.array([]))
 
 
-def truth(m) -> dict:
-    w = m["hx711_raw"].rolling(5, center=True, min_periods=1).median()
+def truth(m, sess=None) -> dict:
+    """離線真值（公克）。progress：重量進度；mc：含水率（布本身乾重已知的衣物才有，否則 None）。"""
+    w = m["w"].rolling(5, center=True, min_periods=1).median()
     w0 = float(w.iloc[3:8].median())
     w_end = float(w.iloc[-30:].median())
-    prog = (w0 - w) / (w0 - w_end)
+    prog = ((w0 - w) / (w0 - w_end)).to_numpy()
     t = m["t_h"].to_numpy()
-    idx = int(np.argmax(prog.to_numpy() >= DRY_LEVEL))
-    return dict(w0=w0, w_end=w_end, loss=w0 - w_end, t_dry=float(t[idx]), progress=prog.to_numpy())
+    # 從這一分鐘起連續 DRY_HOLD_MIN 分鐘都 >= DRY_LEVEL
+    ok = pd.Series(prog >= DRY_LEVEL, dtype=float)
+    held = np.flatnonzero((ok.rolling(DRY_HOLD_MIN).sum().shift(-(DRY_HOLD_MIN - 1)) == DRY_HOLD_MIN).to_numpy())
+    idx = int(held[0]) if len(held) else len(t) - 1
+    out = dict(w0=w0, w_end=w_end, loss=w0 - w_end, t_dry=float(t[idx]), progress=prog, mc=None, dry_cloth_g=None, drift_g=None)
+    g = GARMENTS.get((sess or {}).get("garment"))
+    if g:
+        out["dry_cloth_g"] = (g["dry_cloth"] - TARE_COUNT) / COUNTS_PER_GRAM
+        out["drift_g"] = w_end - (g["dry_with_clip"] - TARE_COUNT) / COUNTS_PER_GRAM   # 平台 − 實測基準
+        out["mc"] = ((w - w_end) / out["dry_cloth_g"]).to_numpy()
+    return out
 
 
 def all_sessions():
     data = []
     for s in SESSIONS:
         m = load_session(s)
-        data.append((s, m, truth(m)))
+        data.append((s, m, truth(m, s)))
     return data
 
 
 def loo_prior(data, i, same_garment=True) -> dict:
-    """留一法先驗（相當於衣物歷史紀錄，不是訓練模型）。
+    """留一法先驗（相當於衣物歷史紀錄，不是訓練模型），單位公克。
 
     same_garment=True：只用同一件衣物的其他場次；沒有紀錄時才退回所有其他場次的平均，標準差放寬到 40%。
+    另外附上乾重先驗 wd / wd_sd（同衣物其他場次的乾燥平台），給 EKF 的「乾重先驗」變體用；沒有紀錄時為 None。
     """
     garment = data[i][0]["garment"]
-    same = [d[2]["loss"] for j, d in enumerate(data) if j != i and d[0]["garment"] == garment]
+    same = [j for j, d in enumerate(data) if j != i and d[0]["garment"] == garment]
+    others = [j for j in range(len(data)) if j != i]
+    pr = dict(wd=None, wd_sd=None, train_ids=[data[j][0]["id"] for j in others])
+    if same:
+        ends = np.array([data[j][2]["w_end"] for j in same])
+        # 空勾漂移（±9 g）是乾重先驗的主要不確定性，至少給 5 g
+        pr.update(wd=float(ends.mean()), wd_sd=max(float(ends.std()), 5.0))
     if same_garment and same:
-        mean = float(np.mean(same))
+        loss = np.array([data[j][2]["loss"] for j in same])
+        mean = float(loss.mean())
         # 同一件衣物：剩下的不確定性主要是吸水量差異和漂移，至少給 10%
-        return dict(loss=mean, loss_sd=max(float(np.std(same)), 0.10 * mean), source=f"同衣物 {len(same)} 場")
-    others = np.array([d[2]["loss"] for j, d in enumerate(data) if j != i])
-    mean = float(others.mean())
-    return dict(loss=mean, loss_sd=max(float(others.std()), 0.40 * mean), source="無紀錄，用全部平均")
+        pr.update(loss=mean, loss_sd=max(float(loss.std()), 0.10 * mean), source=f"同衣物 {len(same)} 場")
+        return pr
+    loss = np.array([data[j][2]["loss"] for j in others])
+    mean = float(loss.mean())
+    pr.update(loss=mean, loss_sd=max(float(loss.std()), 0.40 * mean), source="無紀錄，用全部平均")
+    return pr
 
 
 PRIOR_MODE = dict(same_garment=True)
@@ -81,8 +107,8 @@ def replay(make_estimator, data=None, name="method"):
         prior["_session"] = sess
         est = make_estimator(prior)
         t = m["t_h"].to_numpy()
-        w = m["hx711_raw"].to_numpy()
-        aux = m[["wind", "ads1115_raw", "touch_raw", "air_temp_c", "air_humi_pct"]].to_dict("records")
+        w = m["w"].to_numpy()
+        aux = m[AUX_COLS].to_dict("records")
         log = []          # (t, t_dry_pred, progress_pred, true_progress)
         snaps = {}        # 進度 25/50/75% 時的完整預測，用來畫曲線
         snap_at = {f: f * tr["t_dry"] for f in (0.25, 0.5, 0.75)}
@@ -123,10 +149,10 @@ def plot_results(results, name):
     colors = {0.25: "#d1495b", 0.5: "#edae49", 0.75: "#00798c"}
     for row, r in zip(axes, results):
         m, tr, log = r["m"], r["truth"], r["log"]
-        t, w = m["t_h"].to_numpy(), m["hx711_raw"].to_numpy()
+        t, w = m["t_h"].to_numpy(), m["w"].to_numpy()
         # 1) 重量 + 三個時間點的「過去 + 預測未來」曲線
         ax = row[0]
-        ax.plot(t, w, color="#999", lw=0.8, label="量測（1 分鐘中位數）")
+        ax.plot(t, w, color="#999", lw=0.8, label="量測（1 分鐘中位數，g）")
         windy = m["wind"].to_numpy() > WIND_ON
         if windy.any():
             ax.fill_between(t, 0, 1, where=windy, transform=ax.get_xaxis_transform(),
@@ -170,3 +196,40 @@ def plot_results(results, name):
     fig.savefig(out, dpi=100)
     plt.close(fig)
     print(out)
+
+
+# ---------------------------------------------------------------------------
+# 共用指標（compare_methods.py、compare_ml_methods.py 都用這一份）
+# ---------------------------------------------------------------------------
+EVAL_FROM, EVAL_TO = 0.2, 0.9   # 只看實際乾燥時間的 20%~90%（太早全靠先驗、太晚沒意義）
+OLD_IDS = {"S1_1114", "S2_1115", "S3_1117a", "S4_1117b", "S5_1119"}   # 參數是看這 5 場調的
+
+
+def session_metrics(r) -> dict:
+    """一場的誤差（小時）：eta_mae（20~90% 期間 |預測乾燥時間 − 實際| 的平均）、@25/50/75% 的誤差（預測 − 實際）、
+    progress_mae（線上進度 vs 真值，方法沒有輸出進度時為 NaN）。"""
+    log, td = r["log"], r["truth"]["t_dry"]
+    f = log[:, 0] / td
+    ok = (f >= EVAL_FROM) & (f <= EVAL_TO)
+    pred = np.clip(log[:, 1], 0, 5 * td)
+    out = dict(id=r["sess"]["id"], garment=r["sess"]["garment"], t_dry=td,
+               eta_mae=float(np.mean(np.abs(pred[ok] - td))) if ok.any() else np.nan,
+               progress_mae=float(np.nanmean(np.abs(np.clip(log[ok, 2], 0, 1.5) - log[ok, 3]))) if ok.any() and np.isfinite(log[ok, 2]).any() else np.nan)
+    for q in (0.25, 0.5, 0.75):
+        k = min(np.searchsorted(log[:, 0], q * td), len(log) - 1)
+        out[f"err@{int(q * 100)}"] = float(pred[k] - td)
+    return out
+
+
+def summarize(per_session: list[dict]) -> dict:
+    """方法層級的彙總：全部、排除 S4（開風扇）、舊 5 場（S1–S5）、新場次（S6 以後，參數凍結後的外部驗證）。"""
+    def mean(sel):
+        v = [p["eta_mae"] for p in per_session if sel(p)]
+        return float(np.mean(v)) if v else np.nan
+    return dict(
+        eta_mae=mean(lambda p: True),
+        eta_mae_nofan=mean(lambda p: p["id"] != "S4_1117b"),
+        eta_mae_old=mean(lambda p: p["id"] in OLD_IDS),
+        eta_mae_new=mean(lambda p: p["id"] not in OLD_IDS),
+        progress_mae=float(np.nanmean([p["progress_mae"] for p in per_session])) if any(np.isfinite(p["progress_mae"]) for p in per_session) else np.nan,
+    )

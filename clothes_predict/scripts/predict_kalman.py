@@ -11,8 +11,9 @@
     --wind gain          ：另外假設有風時 R 直接乘上 FAN_GAIN，切換當下就反映
     未來曲線假設「目前有沒有風」會持續下去。
 
-ADS1115 融合（--ads on，預設）：ADS 到頂（15 分鐘中位數 > 25,500，且比之前的最低點高 300 以上）時，
-    加一次「進度 = 0.9 ± 0.08」的觀測。5 場到頂時的實際進度是 0.84~1.03。
+ADS1115 融合（--ads on，預設）：布料電阻的 15 分鐘中位數超過 ADS_DRY_OHM（約 8.4 MΩ，等於舊版 100 kΩ 電路的讀值 25,500），
+    而且之前曾低於它的一半時，加一次「進度 = 0.9 ± 0.08」的觀測。舊 5 場到頂時的實際進度是 0.84~1.03。
+    用電阻而不是讀值判斷，換成 1 MΩ 分壓後物理意義不變，不用重新調參數。
     這能解決「重量變平是因為速率變慢，還是因為快乾了」的混淆，對沒有歷史紀錄的衣物特別有用。
 
 狀態 x = [m, r, Wd]
@@ -25,6 +26,9 @@ ADS1115 融合（--ads on，預設）：ADS 到頂（15 分鐘中位數 > 25,500
 twophase 的臨界含水量 Mc = MC_RATIO * (W0 - Wd)
 
 先驗：失水量 ~ N(loss, loss_sd)，正式環境用「這件衣物過去的紀錄」，這裡用其他場次平均（留一法）。
+    --prior-wd：改用乾重先驗 Wd ~ N(wd, wd_sd)（同衣物其他場次的乾燥平台），不管這次有多濕；
+               沒有同衣物紀錄時退回失水量先驗。
+單位一律公克（clothes_predict.data.load_session 的 w）。
 剛掛上時重量幾乎直線下降，光看重量分不出乾重在哪，所以前期預測主要靠這個先驗。
 
 輸出：
@@ -36,6 +40,7 @@ import argparse
 import numpy as np
 
 from clothes_predict import evaluate
+from clothes_predict.data import ADS_DRY_OHM
 from clothes_predict.evaluate import DRY_LEVEL, WIND_ON, Prediction, replay
 from clothes_predict.models import exp_m, exp_time_to, twophase_m, twophase_time_to
 
@@ -44,23 +49,25 @@ FAN_GAIN = np.log(4.0)   # --wind gain：有風時速率 ×4（S4 實測約 4~6 
 WIND_SWITCH_VAR = 1.0    # --wind inflate：切換時 log R 變異數增加量（≈ 允許速率變 e 倍）
 WIND_MEAS_MULT = 3.0     # 有風時量測雜訊放大倍數
 WIND_DEBOUNCE = 3        # 連續幾筆才切換有風／沒風（碰衣夾也會讓 IQR 暫時變大）
-ADS_DRY, ADS_RISE, ADS_WIN = 25_500, 300, 15
+ADS_WIN = 15
 ADS_PROGRESS, ADS_PROGRESS_SD = 0.9, 0.08
 
 
 class EKF:
-    MEAS_SD = 400.0      # 1 分鐘中位數的量測雜訊（counts）
-    GATE_SD = 25.0       # 創新值超過 25σ（約 1 萬 counts）視為有人碰衣夾，丟掉
+    MEAS_SD = 1.0        # 1 分鐘中位數的量測雜訊（g；舊版 400 counts）
+    GATE_SD = 25.0       # 創新值超過 25σ（約 25 g）視為有人碰衣夾，丟掉
 
-    def __init__(self, prior, model="twophase", wind="inflate", ads=True):
+    def __init__(self, prior, model="twophase", wind="inflate", ads=True, wd_prior=False):
         self.prior, self.model, self.wind_mode, self.use_ads = prior, model, wind, ads
+        self.wd_prior = wd_prior and prior.get("wd") is not None
         self.ads_buf, self.ads_min, self.ads_done = [], np.inf, False
+        self.ads_t = None    # ADS 觀測觸發的時間（掛上後小時數），檢查用
         self.windy = False
         self.wind_run = 0    # 和目前狀態相反的連續筆數
         # r 是 log 速率；r0_sd = 1 表示先驗允許差 e 倍
-        self.r0 = np.log(3000.0 if model == "twophase" else 0.25)   # counts/h 或 1/h
+        self.r0 = np.log(7.6 if model == "twophase" else 0.25)     # g/h（舊版 3000 counts/h）或 1/h
         self.r0_sd = 1.0
-        self.Q = np.diag([1000.0**2, 0.3**2, 30.0**2])               # 每小時過程雜訊：m、log 速率、Wd
+        self.Q = np.diag([2.5**2, 0.3**2, 0.08**2])                 # 每小時過程雜訊（g）：m、log 速率、Wd
         self.x = None
         self.buf = []      # 掛上後前 5 分鐘還在晃，取中位數再開始
         self.past = []
@@ -103,12 +110,19 @@ class EKF:
             if len(self.buf) < 5:
                 return
             w = float(np.median(self.buf))
-            L, sd = self.prior["loss"], self.prior["loss_sd"]
-            self.x = np.array([L, self.r0, w - L])
             # m + Wd = 量到的重量，所以兩者完全負相關
-            self.P = np.array([[sd**2, 0, -sd**2],
-                               [0, self.r0_sd**2, 0],
-                               [-sd**2, 0, sd**2 + self.MEAS_SD**2]])
+            if self.wd_prior:
+                wd, sd = self.prior["wd"], self.prior["wd_sd"]
+                self.x = np.array([max(w - wd, 1.0), self.r0, wd])
+                self.P = np.array([[sd**2 + self.MEAS_SD**2, 0, -sd**2],
+                                   [0, self.r0_sd**2, 0],
+                                   [-sd**2, 0, sd**2]])
+            else:
+                L, sd = self.prior["loss"], self.prior["loss_sd"]
+                self.x = np.array([L, self.r0, w - L])
+                self.P = np.array([[sd**2, 0, -sd**2],
+                                   [0, self.r0_sd**2, 0],
+                                   [-sd**2, 0, sd**2 + self.MEAS_SD**2]])
             self.t, self.w0, self.t0 = t, w, self.past[0][0]
             return
         dt = t - self.t
@@ -128,20 +142,20 @@ class EKF:
             self.P = (np.eye(3) - np.outer(K, H)) @ self.P
             self.P = (self.P + self.P.T) / 2
         if self.use_ads:
-            self._ads_update((aux or {}).get("ads1115_raw"))
+            self._ads_update((aux or {}).get("ohm_full"))
         self.x[0] = max(self.x[0], 0.0)
         self.past.append((t, self.x[0] + self.x[2]))
 
-    def _ads_update(self, ads):
-        if ads is None or ads != ads or self.ads_done:
+    def _ads_update(self, ohm):
+        if ohm is None or ohm != ohm or self.ads_done:   # 沒有讀值（NaN）；開路是 inf，照樣收
             return
-        self.ads_buf = (self.ads_buf + [ads])[-ADS_WIN:]
+        self.ads_buf = (self.ads_buf + [ohm])[-ADS_WIN:]
         if len(self.ads_buf) < 5 or self.t - self.t0 < 0.3:
             return
         med = float(np.median(self.ads_buf))
         self.ads_min = min(self.ads_min, med)
-        if med > ADS_DRY and med - self.ads_min > ADS_RISE:
-            self.ads_done = True
+        if med >= ADS_DRY_OHM and self.ads_min < ADS_DRY_OHM / 2:
+            self.ads_done, self.ads_t = True, self.t
             # 非線性觀測 h(x) = 進度 = (w0 - m - Wd) / (w0 - Wd)，數值微分求 H
             def h(x):
                 return (self.w0 - x[0] - x[2]) / max(self.w0 - x[2], 1.0)
@@ -185,8 +199,9 @@ if __name__ == "__main__":
     ap.add_argument("--wind", choices=["inflate", "gain", "off"], default="inflate")
     ap.add_argument("--prior", choices=["garment", "all"], default="garment")
     ap.add_argument("--ads", choices=["on", "off"], default="on")
+    ap.add_argument("--prior-wd", action="store_true")
     args = ap.parse_args()
     evaluate.PRIOR_MODE["same_garment"] = args.prior == "garment"
     name = (f"kalman_{args.model}_wind-{args.wind}_ads-{args.ads}"
-            + ("_prior-all" if args.prior == "all" else ""))
-    replay(lambda prior: EKF(prior, args.model, args.wind, args.ads == "on"), name=name)
+            + ("_prior-all" if args.prior == "all" else "") + ("_prior-wd" if args.prior_wd else ""))
+    replay(lambda prior: EKF(prior, args.model, args.wind, args.ads == "on", args.prior_wd), name=name)
