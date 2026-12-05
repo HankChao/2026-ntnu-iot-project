@@ -1,0 +1,14 @@
+# 衣物乾燥預測服務設定。方法名稱見 src/predictor/methods/__init__.py 的 REGISTRY。
+# 依序嘗試，第一個「可用而且成功」的就是網站顯示的預測：
+#   ekf：有乾重先驗（這件衣物有紀錄，或量過乾重）時可用
+#   rf ：隨機森林，模型訓練好以後可用（新衣物沒量乾重時靠它）
+# 都不能用時網站顯示起始估計（後端的歷史平均）。
+chain: [ekf, rf]
+# 另外算、只存不顯示（session_predictions.shown = false），累積線上比較的資料
+shadow: [rf]
+interval_s: 60
+use_seed_data: true
+retrain_delay_min: 30
+retrain_daily_hour: 3
+promote_tolerance_h: 0.1
+model_dir: /data/models
