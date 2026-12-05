@@ -23,6 +23,23 @@
         <p class="switch-note muted">這個開關、衣物與晾衣紀錄都存在伺服器，所有瀏覽器都一樣。示範資料以 is_demo 標記，第一次使用請執行 make seed 建立。</p>
       </div>
 
+      <!-- Live prediction -->
+      <div class="card">
+        <h3 class="section-title">即時預測</h3>
+        <label class="switch-row" for="predict-switch">
+          <span>依感測資料即時預測乾燥時間</span>
+          <input id="predict-switch" class="switch" type="checkbox" role="switch" :checked="settings.prediction_enabled" :disabled="savingPredict"
+            @change="togglePredict($event.target as HTMLInputElement)" />
+        </label>
+        <p class="switch-note">
+          {{ settings.prediction_enabled
+            ? '預測服務每分鐘依重量更新實體衣夾的預計乾燥時間與剩餘水分（有紀錄或量過乾重用 EKF，其他用模型估算）。預測服務沒有在執行時自動改用起始估計。'
+            : '已關閉：全站只用起始估計（這件衣物過去的乾燥時間，第一次晾用材質預設值）。預測服務不再寫入預測，但仍會標註紀錄、訓練模型。' }}
+        </p>
+        <p v-if="predictError" class="ui-note ui-note--error" role="alert">{{ predictError }}</p>
+        <p class="switch-note muted">預測服務是選用的 Docker 服務（make up-predict 啟動），狀態可在實體衣夾的詳細頁查看。</p>
+      </div>
+
       <!-- Fixed CWA station -->
       <div class="card">
         <h3 class="section-title">氣象測站</h3>
@@ -124,7 +141,19 @@ import { fetchStationHistory, useOutdoorWeather, type WeatherStation } from '../
 import { formatTime } from '../utils/format';
 
 const { demoEnabled, setDemoEnabled } = useClothesMock();
-const { settingsError } = useSettings();
+const { settings, settingsError, saveSettings } = useSettings();
+const savingPredict = ref(false);
+const predictError = ref('');
+async function togglePredict(input: HTMLInputElement) {
+  const wanted = input.checked;
+  savingPredict.value = true; predictError.value = '';
+  try { await saveSettings({ prediction_enabled: wanted }); } catch (err) {
+    predictError.value = (err as Error).message;
+  } finally {
+    savingPredict.value = false;
+    input.checked = settings.prediction_enabled;
+  }
+}
 const saving = ref(false);
 const demoError = ref('');
 
