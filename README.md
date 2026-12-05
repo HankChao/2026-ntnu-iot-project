@@ -108,7 +108,10 @@ cd web; bun install; bun run dev
 | `make up` | 正式模式：全部在 Docker，http://localhost:8088 | `docker compose up -d --build` |
 | `make dev` | 開發模式：後端熱重載 + 本機 Vite，http://localhost:5173 | 見[開發模式](#開發模式即時更新) |
 | `make dev-backend` | 只啟動開發模式的後端，不跑 Vite | `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build` |
-| `make down` | 停止所有容器（只停不刪，資料保留） | `docker compose stop` |
+| `make down` | 停止所有容器（只停不刪，資料保留） | `docker compose --profile predict stop` |
+| `make up-predict` | 啟動選用的乾燥預測服務（見[乾燥預測](#乾燥預測)） | `docker compose --profile predict up -d --build predictor` |
+| `make predict-once` | 預測服務只跑一輪並印出結果 | `docker compose --profile predict run --rm predictor python -m predictor once` |
+| `make predict-train` | 立刻重新訓練隨機森林 | `docker compose --profile predict run --rm predictor python -m predictor train` |
 | `make restart` | 重啟 app | `docker compose restart app` |
 | `make ps` | 容器狀態 | `docker compose ps` |
 | `make logs` | 追蹤 app 日誌；`make logs s=postgres` 可換服務 | `docker compose logs -f app` |
@@ -116,6 +119,7 @@ cd web; bun install; bun run dev
 | `make test-app` | 後端單元測試（不需要先啟動服務） | `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -T app bun test` |
 | `make test-web` | 確認前端能 build | `cd web; bun install; bun run build` |
 | `make typecheck` | 前端型別檢查（vue-tsc 2.2 + TypeScript 5.8） | — |
+| `make test-predict` | 預測服務測試（本機需要 [uv](https://docs.astral.sh/uv/)） | `cd predictor; uv run pytest -q` |
 | `make sim` | 送 60 筆模擬衣夾資料；`make sim SIM_COUNT=10` 可改筆數 | `docker compose exec -T -e SIM_COUNT=60 app bun scripts/publish-clothes.ts` |
 | `make seed` | 寫入示範資料（衣夾-02～06、衣物、晾衣紀錄）；已經寫過就略過 | `docker compose exec -T app bun scripts/seed-demo.ts` |
 | `make weather-check` | 用 `CWA_API_KEY` 抓一次氣象署，印出固定測站的解析結果、原始欄位與鄉鎮預報（不寫資料庫） | `docker compose exec -T app bun scripts/check-weather.ts` |
@@ -237,6 +241,17 @@ Topic：`clothes/<id>/raw`，`<id>` 是衣夾自己的編號（ESP32 的 MAC，�
 - 戶外觀測存在 `weather_obs`（`db/migrations/012_weather_obs.sql`），固定測站與換站紀錄在 `weather_stations`（`013_weather_stations.sql`），見下一節。
 - 本機 5432 被其他程式佔用時，可臨時改 port：`POSTGRES_PORT=5433 make up`。
 
+### 乾燥預測
+
+晾衣中的預計乾燥時間和剩餘水分由選用的預測服務（`predictor/`，Python）依重量每分鐘更新：有紀錄或量過乾重的衣物用 EKF，新衣物用隨機森林。`make up` 不會啟動它：
+
+```bash
+make up-predict                 # 啟動
+docker compose stop predictor   # 停用
+```
+
+沒有預測服務時，網站用起始估計（這件衣物過去的平均乾燥時間，第一次晾用材質預設值），其他功能照常。設定頁的「即時預測」可以不停服務就關掉。新衣物到衣物詳細頁「量乾重」，預測會更準。架構、資料表、重新訓練和怎麼換方法見 [docs/PREDICTION.md](docs/PREDICTION.md)。
+
 ### 戶外觀測（中央氣象署）
 
 全站用**一個固定測站**，在網頁的「戶外天氣」頁（或設定頁）選，存在資料庫的 `weather_stations`。後端每 5 分鐘向氣象署抓一次，把這個測站（雨量用同站號的雨量計）存進 `weather_obs`，給 CSV、晾衣紀錄的天氣圖和預測訓練用。換站會加一筆紀錄（生效時間 = 換站當下），之前的資料、CSV、圖表仍用當時的測站。還沒選測站或沒設定 `CWA_API_KEY` 時不會抓，app 日誌會警告。
@@ -263,6 +278,8 @@ Topic：`clothes/<id>/raw`，`<id>` 是衣夾自己的編號（ESP32 的 MAC，�
 | `app/src/clothes/` | 衣夾資料的驗證、存檔與接收處理 |
 | `app/src/routes/clothes.ts` | 衣夾查詢 API |
 | `app/tests/` | 後端單元測試（`make test-app`） |
+| `predictor/` | 選用的乾燥預測服務（Python），見 [docs/PREDICTION.md](docs/PREDICTION.md) |
+| `clothes_predict/` | 預測實驗與演算法核心（`predictor/` 共用），見 [clothes_predict/README.md](clothes_predict/README.md) |
 | `web/` | 前端：Vue 3 + Vite + Chart.js |
 | `web/src/views/ClothesView.vue` | 衣夾 raw data 儀表板 |
 | `db/` | 資料表定義與 migrations |
@@ -270,9 +287,8 @@ Topic：`clothes/<id>/raw`，`<id>` 是衣夾自己的編號（ESP32 的 MAC，�
 | `firmware/esp32-s3/` | 感測器與 MQTT 韌體 |
 | `scripts/` | `setup.sh`／`setup.ps1`：建立 `.env`、MQTT 帳密、TLS |
 | `tools/` | 整合測試與 MQTT／設定頁驗證工具，見 [tools/README.md](tools/README.md) |
-| `docs/` | [MQTT 設定](docs/MQTT.md)、[感測值換算公式](docs/SENSOR-FORMULAS.md)、[天氣代碼對照](docs/WEATHER-CODES.md)、[架構重構計畫](docs/REFACTOR-PLAN.md) |
+| `docs/` | [MQTT 設定](docs/MQTT.md)、[感測值換算公式](docs/SENSOR-FORMULAS.md)、[乾燥預測](docs/PREDICTION.md)、[天氣代碼對照](docs/WEATHER-CODES.md)、[架構重構計畫](docs/REFACTOR-PLAN.md) |
 | `docker-compose.yml` | 正式模式 |
 | `docker-compose.dev.yml` | 開發模式疊加檔 |
 | `Makefile` | 常用指令 |
 
-後續如需校正、材質或乾燥預測，可由 server 使用保存的 raw data 加上實驗標註實作。
