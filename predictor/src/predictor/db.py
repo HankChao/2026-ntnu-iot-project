@@ -1,6 +1,7 @@
 """PostgreSQL 讀寫。資料表都由 app 建立（app/src/clothes/livePrediction.ts、db/migrations/014_prediction.sql）。
 
-只寫 session_predictions、session_labels、predict_models、predictor_status；其他表一律只讀。
+只寫 session_predictions、session_labels、predict_models、predictor_status，
+以及 predictor_requests 的處理結果（started_at、done_at、result）；其他表一律只讀。
 示範資料（is_demo）完全不碰。時間一律用資料庫的 now()（created_at 預設值）。
 """
 from __future__ import annotations
@@ -42,9 +43,15 @@ class Store:
             cur.execute(query, params)
 
     # ----- 讀 -----
-    def prediction_enabled(self) -> bool:
-        rows = self._all("SELECT value::text AS value FROM app_settings WHERE key = 'prediction_enabled'")
-        return not rows or json.loads(rows[0]["value"]) is not False
+    def settings(self) -> dict:
+        """網站設定（app_settings）裡和預測有關的；沒存過的 key 不在結果裡（用 predictor.yaml 的值）。"""
+        rows = self._all("""
+            SELECT key, value::text AS value FROM app_settings
+            WHERE key IN ('prediction_enabled', 'predict_retrain_hour', 'predict_retrain_delay_min')""")
+        return {r["key"]: json.loads(r["value"]) for r in rows}
+
+    def pending_requests(self) -> list[dict]:
+        return self._all("SELECT id, kind, requested_at FROM predictor_requests WHERE done_at IS NULL ORDER BY requested_at")
 
     def active_sessions(self) -> list[dict]:
         return self._all("""
@@ -132,6 +139,13 @@ class Store:
                 VALUES (%s, %s, %s, %s, %s, %s, %s)""",
                       method, bundle["version"], bundle["trained_at"], bundle["n_sessions"], bundle["n_garments"],
                       cv if cv is not None and math.isfinite(cv) else None, active)
+
+    def start_request(self, request_id: int) -> None:
+        self._run("UPDATE predictor_requests SET started_at = now() WHERE id = %s", request_id)
+
+    def finish_request(self, request_id: int, result: dict) -> None:
+        self._run("UPDATE predictor_requests SET done_at = now(), result = %s::jsonb WHERE id = %s",
+                  json.dumps(result, default=str), request_id)
 
     def heartbeat(self, info: dict) -> None:
         self._run("""

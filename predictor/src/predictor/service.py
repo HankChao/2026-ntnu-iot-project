@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -24,7 +25,8 @@ from .session import Label, Session
 
 log = logging.getLogger(__name__)
 TAIPEI = ZoneInfo("Asia/Taipei")
-VERSION = "0.1.0"
+VERSION = "0.2.0"
+RECENT_ERRORS = 20
 
 
 def build_session(store, sid: str, garment_id: str, clip_id: str, started_at: datetime,
@@ -55,10 +57,41 @@ class Service:
         self.seeds = seed_sessions() if cfg.use_seed_data else []
         self.rf = RfMethod(None)
         self.methods = {name: (self.rf if cls is RfMethod else cls()) for name, cls in REGISTRY.items()}
-        self.retrain_at: datetime | None = None
-        self.last_daily: str | None = None
+        self.retrain_at: datetime | None = None     # 有新紀錄後排定的重新訓練時間
+        self.retrain_scheduled_from: datetime | None = None   # 出現新紀錄的時間（改延遲時重算用）
+        self.last_train_at: datetime | None = None  # 最後一次訓練（任何原因），每日重新訓練看它
         self.loaded = False
         self.last_train: dict | None = None
+        self.recent_errors: deque[dict] = deque(maxlen=RECENT_ERRORS)
+        # 網站設定（app_settings）每輪讀一次；沒設定的用 predictor.yaml
+        self.retrain_hour: int | None = cfg.retrain_daily_hour
+        self.retrain_delay_min: int | None = cfg.retrain_delay_min
+
+    # ----- 設定 -----
+    def apply_settings(self, settings: dict) -> bool:
+        """網站設定：predict_retrain_hour / predict_retrain_delay_min（null = 不自動）、prediction_enabled。"""
+        self.retrain_hour = settings.get("predict_retrain_hour", self.cfg.retrain_daily_hour)
+        delay = settings.get("predict_retrain_delay_min", self.cfg.retrain_delay_min)
+        if delay != self.retrain_delay_min and self.retrain_scheduled_from is not None:
+            # 有新紀錄在等、而且改了延遲：照新的延遲重算（改成不自動就取消，從不自動改成有延遲就排上）
+            self.retrain_at = None if delay is None else self.retrain_scheduled_from + timedelta(minutes=delay)
+        self.retrain_delay_min = delay
+        return settings.get("prediction_enabled", True) is not False
+
+    def daily_due_at(self, now: datetime) -> datetime | None:
+        """最近一次（≤ now）的每日重新訓練時間；沒設定每日重新訓練時是 None。"""
+        if self.retrain_hour is None:
+            return None
+        local = now.astimezone(TAIPEI)
+        at = local.replace(hour=self.retrain_hour, minute=0, second=0, microsecond=0)
+        return at if at <= local else at - timedelta(days=1)
+
+    def schedule(self, now: datetime) -> dict:
+        due = self.daily_due_at(now)
+        nxt = None if due is None else (due if self.last_train_at is None or self.last_train_at < due else due + timedelta(days=1))
+        return dict(daily_hour=self.retrain_hour, delay_min=self.retrain_delay_min,
+                    new_records_at=self.retrain_at.isoformat() if self.retrain_at else None,
+                    next_daily_at=nxt.isoformat() if nxt else None)
 
     # ----- 模型 -----
     def model_path(self, version: str) -> Path:
@@ -72,12 +105,9 @@ class Service:
             if self.rf.bundle is None:
                 log.warning("active model %s has no file at %s; retraining", row["version"], path)
             else:
-                self.last_daily = self.daily_slot(datetime.fromisoformat(self.rf.bundle["trained_at"]))
+                # 重啟服務不會因此多訓練一次：每日重新訓練從這個模型的訓練時間算
+                self.last_train_at = datetime.fromisoformat(self.rf.bundle["trained_at"])
         self.loaded = True
-
-    def daily_slot(self, at: datetime) -> str:
-        """at 屬於哪一天的「每日重新訓練」（台北時間 retrain_daily_hour 點換日）。重啟服務不會因此多訓練一次。"""
-        return (at.astimezone(TAIPEI) - timedelta(hours=self.cfg.retrain_daily_hour)).date().isoformat()
 
     def training_sessions(self, store) -> list[Session]:
         out = list(self.seeds)
@@ -87,7 +117,7 @@ class Service:
                 out.append(s)
         return out
 
-    def train(self, store, reason: str) -> None:
+    def train(self, store, reason: str) -> dict:
         sessions = self.training_sessions(store)
         bundle = train.train_bundle(sessions, self.clock())
         promote = train.should_promote(bundle, self.rf.bundle, self.cfg.promote_tolerance_h)
@@ -97,14 +127,17 @@ class Service:
             joblib.dump(bundle, path)
             self.rf.bundle = bundle
         store.save_model("rf", bundle, promote)
-        self.last_train = dict(at=self.clock().isoformat(), reason=reason, version=bundle["version"],
+        self.last_train_at = self.clock()
+        self.retrain_at = self.retrain_scheduled_from = None
+        self.last_train = dict(at=self.last_train_at.isoformat(), reason=reason, version=bundle["version"],
                                cv_mae_h=bundle["cv_mae"], n_sessions=bundle["n_sessions"], promoted=promote)
         log.info("trained %s (%s): cv %.2f h on %d sessions, promoted=%s", bundle["version"], reason,
                  bundle["cv_mae"], bundle["n_sessions"], promote)
+        return self.last_train
 
     def maybe_train(self, store, force: bool = False) -> None:
         now = self.clock()
-        slot = self.daily_slot(now)
+        due = self.daily_due_at(now)
         reason = None
         if force:
             reason = "manual"
@@ -112,13 +145,28 @@ class Service:
             reason = "no_model"
         elif self.retrain_at and now >= self.retrain_at:
             reason = "new_records"
-        elif self.last_daily != slot:
+        elif due is not None and (self.last_train_at is None or self.last_train_at < due):
             reason = "daily"
-        if reason is None:
-            return
-        self.train(store, reason)
-        self.retrain_at = None
-        self.last_daily = slot
+        if reason is not None:
+            self.train(store, reason)
+
+    def handle_requests(self, store) -> int:
+        """網站按的「立即重新訓練」（predictor_requests）。同時有好幾筆在等，只訓練一次、全部回同一個結果。"""
+        pending = [r for r in store.pending_requests() if r["kind"] == "retrain"]
+        if not pending:
+            return 0
+        for r in pending:
+            store.start_request(r["id"])
+        try:
+            result = self.train(store, "manual")
+        except Exception as exc:   # noqa: BLE001
+            result = dict(error=f"{type(exc).__name__}: {exc}")
+            for r in pending:
+                store.finish_request(r["id"], result)
+            raise
+        for r in pending:
+            store.finish_request(r["id"], result)
+        return len(pending)
 
     # ----- 標註 -----
     def label_pending(self, store) -> int:
@@ -129,8 +177,23 @@ class Service:
             store.save_label(r["id"], lab)
             new_valid += lab.valid
         if new_valid:
-            self.retrain_at = self.clock() + timedelta(minutes=self.cfg.retrain_delay_min)
+            self.retrain_scheduled_from = self.clock()
+            if self.retrain_delay_min is not None:
+                self.retrain_at = self.retrain_scheduled_from + timedelta(minutes=self.retrain_delay_min)
         return new_valid
+
+    # ----- 錯誤紀錄 -----
+    def note_errors(self, errors: dict) -> None:
+        """最近的錯誤（最多 RECENT_ERRORS 種）。同一個錯誤每輪都發生時只更新最後時間和次數，不洗掉其他錯誤。"""
+        now = self.clock().isoformat()
+        for step, message in errors.items():
+            same = next((e for e in self.recent_errors if e["step"] == step and e["message"] == message), None)
+            if same:
+                same.update(last_at=now, count=same["count"] + 1)
+                self.recent_errors.remove(same)
+                self.recent_errors.appendleft(same)
+            else:
+                self.recent_errors.appendleft(dict(step=step, message=message, first_at=now, last_at=now, count=1))
 
     # ----- 預測 -----
     def history(self, store) -> list[Session]:
@@ -167,14 +230,15 @@ class Service:
         with self.store_factory() as store:
             if not self.loaded:
                 self.load_active_model(store)
+            enabled = self.apply_settings(store.settings())
             for step, fn in (("label", lambda: info.update(new_labels=self.label_pending(store))),
+                             ("request", lambda: self.handle_requests(store)),
                              ("train", lambda: self.maybe_train(store, force_train))):
                 try:
                     fn()
                 except Exception as exc:   # noqa: BLE001
                     log.exception("%s step failed", step)
                     info["errors"][step] = f"{type(exc).__name__}: {exc}"
-            enabled = store.prediction_enabled()
             info["prediction_enabled"] = enabled
             if enabled:
                 try:
@@ -184,7 +248,8 @@ class Service:
                 except Exception as exc:   # noqa: BLE001
                     log.exception("predict step failed")
                     info["errors"]["predict"] = f"{type(exc).__name__}: {exc}"
-            info.update(model=self.rf.version, last_train=self.last_train,
-                        cycle_ms=round((time.perf_counter() - t0) * 1000, 1))
+            self.note_errors(info["errors"])
+            info.update(model=self.rf.version, last_train=self.last_train, schedule=self.schedule(self.clock()),
+                        recent_errors=list(self.recent_errors), cycle_ms=round((time.perf_counter() - t0) * 1000, 1))
             store.heartbeat(info)
         return info

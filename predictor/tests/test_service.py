@@ -28,6 +28,8 @@ class FakeStore:
     def __init__(self, raw: pd.DataFrame, divider, enabled=True, scale=(TARE_COUNT, COUNTS_PER_GRAM)):
         self.raw, self.divider, self.enabled, self.scale = raw, divider, enabled, scale
         self.active, self.ended, self.labels, self.preds, self.models, self.beats = [], [], {}, [], [], []
+        self.site = {}       # app_settings 的其他 key（predict_retrain_hour 等）
+        self.requests = []   # predictor_requests
 
     def __enter__(self):
         return self
@@ -36,8 +38,17 @@ class FakeStore:
         pass
 
     # 讀
-    def prediction_enabled(self):
-        return self.enabled
+    def settings(self):
+        return {"prediction_enabled": self.enabled, **self.site}
+
+    def pending_requests(self):
+        return [r for r in self.requests if r.get("done") is None]
+
+    def start_request(self, rid):
+        next(r for r in self.requests if r["id"] == rid)["started"] = True
+
+    def finish_request(self, rid, result):
+        next(r for r in self.requests if r["id"] == rid)["done"] = result
 
     def active_sessions(self):
         return self.active
@@ -169,7 +180,7 @@ def test_a_finished_record_is_labelled_and_schedules_a_retrain(s2_raw, tmp_path)
     svc = Service(Config(model_dir=str(tmp_path)), lambda: store, clock=lambda: now[0])
     svc.rf.bundle = {"version": "rf-old", "cv_mae": 9.9}   # 假裝已有模型，避免第一輪就為 no_model 訓練
     svc.loaded = True
-    svc.last_daily = svc.daily_slot(now[0])
+    svc.last_train_at = now[0]
     info = svc.cycle()
     assert info["new_labels"] == 1 and store.labels["done-1"].valid
     assert svc.retrain_at == now[0] + timedelta(minutes=30) and store.models == []
@@ -197,7 +208,7 @@ def test_a_broken_step_is_reported_not_raised(s2_raw, tmp_path):
     svc = Service(Config(model_dir=str(tmp_path)), lambda: store)
     svc.rf.bundle = {"version": "rf-x", "cv_mae": 1.0}
     svc.loaded = True
-    svc.last_daily = svc.daily_slot(datetime.now(timezone.utc))
+    svc.last_train_at = datetime.now(timezone.utc)
     info = svc.cycle()
     assert info["errors"] == {"label": "RuntimeError: boom"} and store.beats[-1] is info
 
@@ -206,8 +217,8 @@ def test_daily_retrain_runs_once_per_day_and_not_on_restart(tmp_path):
     """台北 03:00 換日；載入的模型若是這個時段訓練的，重啟後不會再訓練。"""
     tpe = __import__("zoneinfo").ZoneInfo("Asia/Taipei")
     svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: None)
-    assert svc.daily_slot(datetime(2026, 12, 5, 2, 59, tzinfo=tpe)) == "2026-12-04"
-    assert svc.daily_slot(datetime(2026, 12, 5, 3, 0, tzinfo=tpe)) == "2026-12-05"
+    assert svc.daily_due_at(datetime(2026, 12, 5, 2, 59, tzinfo=tpe)) == datetime(2026, 12, 4, 3, 0, tzinfo=tpe)
+    assert svc.daily_due_at(datetime(2026, 12, 5, 3, 0, tzinfo=tpe)) == datetime(2026, 12, 5, 3, 0, tzinfo=tpe)
     trained = datetime(2026, 12, 5, 19, 0, tzinfo=tpe)
     bundle = {"version": "rf-x", "cv_mae": 1.0, "trained_at": trained.astimezone(timezone.utc).isoformat()}
     path = tmp_path / "rf-x.joblib"
@@ -218,7 +229,11 @@ def test_daily_retrain_runs_once_per_day_and_not_on_restart(tmp_path):
             return {"version": "rf-x", "cv_mae_h": 1.0}
     svc.load_active_model(Store())
     trains = []
-    svc.train = lambda store, reason: trains.append(reason)
+
+    def fake_train(store, reason):
+        trains.append(reason)
+        svc.last_train_at = svc.clock()
+    svc.train = fake_train
     svc.clock = lambda: datetime(2026, 12, 5, 23, 0, tzinfo=tpe)
     svc.maybe_train(None)
     assert trains == []
@@ -226,3 +241,76 @@ def test_daily_retrain_runs_once_per_day_and_not_on_restart(tmp_path):
     svc.maybe_train(None)
     svc.maybe_train(None)
     assert trains == ["daily"]
+
+
+def fake_trainer(svc):
+    trains = []
+
+    def fake_train(store, reason):
+        trains.append(reason)
+        svc.last_train_at = svc.clock()
+        svc.retrain_at = svc.retrain_scheduled_from = None
+        return dict(reason=reason, version="rf-new")
+    svc.train = fake_train
+    return trains
+
+
+def test_site_settings_change_the_retrain_schedule(tmp_path):
+    """網站設定優先於 predictor.yaml；null 關掉那一種自動重新訓練。"""
+    tpe = __import__("zoneinfo").ZoneInfo("Asia/Taipei")
+    now = [datetime(2026, 12, 5, 10, 0, tzinfo=tpe)]
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: None, clock=lambda: now[0])
+    svc.rf.bundle = {"version": "rf-x"}
+    svc.last_train_at = now[0]
+    trains = fake_trainer(svc)
+
+    svc.apply_settings({"predict_retrain_hour": 20})
+    assert svc.schedule(now[0])["next_daily_at"] == datetime(2026, 12, 5, 20, 0, tzinfo=tpe).isoformat()
+    now[0] = datetime(2026, 12, 5, 20, 1, tzinfo=tpe)
+    svc.maybe_train(None)
+    assert trains == ["daily"]   # 改成比較晚的時間，當天還是會訓練
+
+    svc.apply_settings({"predict_retrain_hour": None})
+    now[0] += timedelta(days=2)
+    svc.maybe_train(None)
+    assert trains == ["daily"] and svc.schedule(now[0])["next_daily_at"] is None
+
+    # 有新紀錄、延遲 30 分鐘 → 改成 null 取消 → 改成 5 分鐘從出現新紀錄的時間重算
+    svc.retrain_scheduled_from = now[0]
+    svc.retrain_at = now[0] + timedelta(minutes=30)
+    svc.apply_settings({"predict_retrain_hour": None, "predict_retrain_delay_min": None})
+    assert svc.retrain_at is None
+    svc.apply_settings({"predict_retrain_hour": None, "predict_retrain_delay_min": 5})
+    assert svc.retrain_at == now[0] + timedelta(minutes=5)
+    assert svc.apply_settings({"prediction_enabled": False}) is False
+
+
+def test_a_retrain_requested_on_the_site_runs_once_and_reports_back(s2_raw, tmp_path):
+    store = FakeStore(s2_raw, None)
+    store.requests = [dict(id=1, kind="retrain"), dict(id=2, kind="retrain")]
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: store)
+    svc.rf.bundle = {"version": "rf-x"}
+    svc.last_train_at = datetime.now(timezone.utc)
+    svc.loaded = True
+    trains = fake_trainer(svc)
+    svc.cycle()
+    assert trains == ["manual"]
+    assert [r["done"] for r in store.requests] == [dict(reason="manual", version="rf-new")] * 2
+    svc.cycle()
+    assert trains == ["manual"]
+
+
+def test_recent_errors_keep_one_entry_per_repeated_error(s2_raw, tmp_path):
+    store = FakeStore(s2_raw, None)
+    store.unlabelled = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: store)
+    svc.rf.bundle = {"version": "rf-x"}
+    svc.last_train_at = datetime.now(timezone.utc)
+    svc.loaded = True
+    svc.cycle()
+    info = svc.cycle()
+    (err,) = info["recent_errors"]
+    assert err["step"] == "label" and err["count"] == 2 and err["message"] == "RuntimeError: boom"
+    store.unlabelled = lambda: []
+    info = svc.cycle()
+    assert info["errors"] == {} and len(info["recent_errors"]) == 1   # 修好之後紀錄還在，可以看到何時最後發生

@@ -8,6 +8,7 @@ chain: [ekf, rf]
 shadow: [rf]
 interval_s: 60
 use_seed_data: true
+# 網站設定頁（app_settings 的 predict_retrain_delay_min / predict_retrain_hour）有設定時以網站為準
 retrain_delay_min: 30
 retrain_daily_hour: 3
 promote_tolerance_h: 0.1
