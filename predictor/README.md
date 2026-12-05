@@ -15,3 +15,25 @@ uv run pytest            # 含「和實驗 C 結果逐場相同」的一致性�
 
 - 方法鏈與影子方法：`predictor.yaml`（`chain`、`shadow`）
 - 新增方法：在 `src/predictor/methods/` 實作 `Method`（`available`、`predict`），再到 `methods/__init__.py` 的 `REGISTRY` 註冊
+
+## 執行
+
+正式環境跑在 Docker（`docker-compose.yml` 的 `predictor`，`profiles: [predict]`，所以 `make up` 不會啟動它）：
+
+```bash
+make up-predict              # 啟動（需要 make up 的 postgres、app；資料表由 app 建立）
+docker compose stop predictor   # 停用：5 分鐘內網站自動退回起始估計
+make predict-once            # 只跑一輪並印出結果（除錯）
+make predict-train           # 立刻重新訓練隨機森林
+make logs s=predictor
+```
+
+本機直接跑（資料庫在 Docker、port 5432）：`DATABASE_URL=postgres://maps6:<密碼>@localhost:5432/maps6 uv run python -m predictor once`。
+
+每一輪（`interval_s`，預設 60 秒）：
+1. **標註**：已結束、`dry`、還沒標過的真實紀錄 → `session_labels`（規則同實驗的 `evaluate.truth`：最後 30 分鐘要走平、失水 ≥ 10 g、至少 1 小時）。
+2. **重新訓練**（隨機森林）：沒有模型時、有新的有效紀錄 30 分鐘後、每天台北時間 3 點。資料 = 種子 10 場 + 資料庫的有效紀錄；留一件衣物交叉驗證不比現行差 0.1 h 以上才換上。模型檔在 volume `predictor_models`（`/data/models/<version>.joblib`），紀錄在 `predict_models`。
+3. **預測**：每一場晾衣中的真實紀錄，照 `chain` 選方法 → `session_predictions`（`shown = true` 是網站顯示的；`shadow` 的方法 `shown = false`）。設定頁關掉「即時預測」時跳過。
+4. **狀態**：`predictor_status`（設定、模型版本、各步驟錯誤、耗時），衣夾詳細頁會顯示。
+
+任何一步出錯只記在狀態裡，不會讓服務停掉；資料庫斷線時那一輪跳過。示範資料（`is_demo`）完全不碰。

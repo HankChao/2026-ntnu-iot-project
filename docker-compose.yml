@@ -77,7 +77,28 @@ services:
     depends_on:
       - app
 
+  # 衣物乾燥預測服務（EKF + 隨機森林），選用：make up-predict 才會啟動。
+  # 沒有它網站照常運作，預計乾燥時間只用起始估計。說明見 docs/PREDICTION.md
+  predictor:
+    profiles: [predict]
+    build:
+      context: .
+      dockerfile: predictor/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://maps6:maps6_secret@postgres:5432/maps6}
+      LOG_LEVEL: ${PREDICTOR_LOG_LEVEL:-INFO}
+    volumes:
+      - predictor_models:/data/models
+    depends_on:
+      postgres:
+        condition: service_healthy
+      # 資料表由 app 啟動時建立
+      app:
+        condition: service_started
+
 volumes:
   mosquitto_data:
   mosquitto_log:
   postgres_data:
+  predictor_models:

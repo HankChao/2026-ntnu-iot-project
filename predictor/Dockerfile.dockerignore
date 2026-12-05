@@ -1,0 +1,13 @@
+# build context 是 iot_server/，只送 predictor 需要的檔案
+*
+!clothes_predict/pyproject.toml
+!clothes_predict/README.md
+!clothes_predict/src/**
+!clothes_predict/data/*.csv
+!predictor/pyproject.toml
+!predictor/uv.lock
+!predictor/README.md
+!predictor/predictor.yaml
+!predictor/src/**
+**/__pycache__
+**/.venv
