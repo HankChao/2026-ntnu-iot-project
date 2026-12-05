@@ -59,6 +59,14 @@ describe('Dry weight and clip weight', () => {
     expect(parseSettingsPatch({ prediction_enabled: false })).toEqual({ prediction_enabled: false });
     expect(() => parseSettingsPatch({ prediction_enabled: 'off' })).toThrow();
   });
+
+  it('has the automatic retraining times in the site settings (null turns one off)', () => {
+    expect(parseSettingsPatch({ predict_retrain_hour: 0, predict_retrain_delay_min: 1440 })).toEqual({ predict_retrain_hour: 0, predict_retrain_delay_min: 1440 });
+    expect(parseSettingsPatch({ predict_retrain_hour: null, predict_retrain_delay_min: null })).toEqual({ predict_retrain_hour: null, predict_retrain_delay_min: null });
+    for (const body of [{ predict_retrain_hour: 24 }, { predict_retrain_hour: 3.5 }, { predict_retrain_hour: '3' }, { predict_retrain_delay_min: -1 }, { predict_retrain_delay_min: 1441 }]) {
+      expect(() => parseSettingsPatch(body)).toThrow();
+    }
+  });
 });
 
 describe('Prediction routes without a database', () => {
@@ -69,6 +77,7 @@ describe('Prediction routes without a database', () => {
 
   it('answers 503 instead of pretending to succeed', async () => {
     expect((await app.request('/clothes/prediction/status')).status).toBe(503);
+    expect((await send('POST', '/clothes/prediction/retrain')).status).toBe(503);
     expect((await app.request(`/clothes/sessions/${SESSION}/prediction`)).status).toBe(503);
     expect((await send('POST', `/clothes/garments/${GARMENT}/dry-weight`, { source: 'clip', clip_id: CLIP })).status).toBe(503);
     expect((await send('DELETE', `/clothes/garments/${GARMENT}/dry-weight`)).status).toBe(503);

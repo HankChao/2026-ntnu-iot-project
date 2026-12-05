@@ -54,3 +54,15 @@ CREATE TABLE IF NOT EXISTS predictor_status (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   info JSONB NOT NULL DEFAULT '{}'::jsonb
 );
+
+-- Requests from the website to the predictor (e.g. retrain now). The app inserts; the predictor picks
+-- up rows without done_at on its next run and writes started_at / done_at / result.
+CREATE TABLE IF NOT EXISTS predictor_requests (
+  id BIGSERIAL PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('retrain')),
+  requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ,
+  done_at TIMESTAMPTZ,
+  result JSONB
+);
+CREATE INDEX IF NOT EXISTS predictor_requests_pending_idx ON predictor_requests (requested_at) WHERE done_at IS NULL;

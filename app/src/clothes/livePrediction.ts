@@ -102,6 +102,17 @@ export async function ensurePredictionSchema(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       info JSONB NOT NULL DEFAULT '{}'::jsonb
     )`;
+  // Requests from the website (retrain now). The app inserts; the predictor handles them on its next run.
+  await sql`
+    CREATE TABLE IF NOT EXISTS predictor_requests (
+      id BIGSERIAL PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('retrain')),
+      requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      started_at TIMESTAMPTZ,
+      done_at TIMESTAMPTZ,
+      result JSONB
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS predictor_requests_pending_idx ON predictor_requests (requested_at) WHERE done_at IS NULL`;
 }
 
 async function predictionEnabled(): Promise<boolean> {
@@ -150,6 +161,8 @@ export async function predictorStatus() {
   const status = (await sql`SELECT updated_at, info FROM predictor_status WHERE id = 1`)[0] ?? null;
   const models = await sql`
     SELECT method, version, trained_at, n_sessions, n_garments, cv_mae_h FROM predict_models WHERE active ORDER BY method`;
+  const requests = await sql`
+    SELECT id, kind, requested_at, started_at, done_at, result FROM predictor_requests ORDER BY requested_at DESC LIMIT 5`;
   const updated = status ? new Date(status.updated_at) : null;
   return {
     enabled: await predictionEnabled(),
@@ -157,5 +170,23 @@ export async function predictorStatus() {
     updated_at: updated,
     info: status?.info ?? null,
     models: models.map((m: any) => ({ ...m, cv_mae_h: m.cv_mae_h == null ? null : Number(m.cv_mae_h) })),
+    requests,  // newest first; done_at null = waiting for the predictor
   };
+}
+
+// Asks the predictor to retrain on its next run (about a minute). A request still waiting is reused,
+// so pressing the button twice does not train twice.
+export async function requestRetrain() {
+  const sql = database();
+  return await sql.begin(async (tx: any) => {
+    await tx`LOCK TABLE predictor_requests IN SHARE ROW EXCLUSIVE MODE`;
+    const pending = await tx`
+      SELECT id, kind, requested_at, started_at, done_at, result FROM predictor_requests
+      WHERE kind = 'retrain' AND done_at IS NULL ORDER BY requested_at LIMIT 1`;
+    if (pending.length) return { request: pending[0], created: false };
+    const rows = await tx`
+      INSERT INTO predictor_requests (kind) VALUES ('retrain')
+      RETURNING id, kind, requested_at, started_at, done_at, result`;
+    return { request: rows[0], created: true };
+  });
 }

@@ -9,7 +9,7 @@ import { resetDemoData } from '../clothes/demo';
 import { addDivider, deleteDivider, parseDivider } from '../clothes/resistance';
 import { addScale, deleteScale, parseScale } from '../clothes/weight';
 import { clearDryWeight, parseDryWeight, setDryWeight } from '../clothes/dryWeight';
-import { predictionHistory, predictorStatus } from '../clothes/livePrediction';
+import { predictionHistory, predictorStatus, requestRetrain } from '../clothes/livePrediction';
 import { clothesAirboxId } from '../clothes/store';
 
 export const dryingRoute = new Hono();
@@ -105,6 +105,12 @@ dryingRoute.delete('/garments/:id', (c) => handle(c, '資料庫無法寫入，�
 // ===== Live prediction (written by the predictor service) =====
 dryingRoute.get('/prediction/status', (c) => handle(c, '資料庫無法讀取，預測服務狀態暫時不可用', async () =>
   c.json({ success: true, status: await predictorStatus() })));
+// Retrain the random forest on the predictor's next run; it is only switched to if cross-validation
+// is not worse (same rule as the automatic retraining).
+dryingRoute.post('/prediction/retrain', (c) => handle(c, '資料庫無法寫入，重新訓練沒有排入', async () => {
+  const { request, created } = await requestRetrain();
+  return c.json({ success: true, request, created }, created ? 201 : 200);
+}));
 
 // ===== Sessions =====
 dryingRoute.get('/sessions/active', (c) => handle(c, '資料庫無法讀取，晾衣中清單暫時不可用', async () =>
