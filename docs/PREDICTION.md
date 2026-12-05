@@ -92,12 +92,13 @@ shadow: [rf]       # 另外算、只存不顯示，累積線上比較的資料
 
 ## 訓練
 
-- 時機：沒有模型時（第一次啟動）一定訓練一次；其他**預設只有手動**。自動訓練要自己開：「每天固定訓練」（例如台北時間 3 點，重啟不會多訓練一次；當天改成較晚的時間，當天仍會訓練）和「有新紀錄後」（新增有效紀錄 N 分鐘後）。
+- 預先訓練：`predictor/models/rf-seed.joblib` 是只用 10 場種子資料訓練好的模型（4 件衣物，交叉驗證 1.91 h，約 70 KB），跟著程式碼和 image 發布。資料庫沒有可用的 active 模型時（第一次啟動、模型檔不見）直接用它並記成 active，不用先訓練。種子資料、特徵、模型參數或 scikit-learn 版本改了要重新產生：`cd predictor && uv run python -m predictor.seed_model`（`tests/test_seed_model.py` 會檢查是否過期；過期或讀不到時服務退回啟動時訓練一次）。
+- 時機：**預設只有手動**。自動訓練要自己開：「每天固定訓練」（例如台北時間 3 點，重啟不會多訓練一次；當天改成較晚的時間，當天仍會訓練）和「有新紀錄後」（新增有效紀錄 N 分鐘後）。
 - 兩個時間在**設定頁「乾燥預測」**開啟（`app_settings` 的 `predict_retrain_hour`、`predict_retrain_delay_min`，`null` = 不自動，預設都是 `null`），優先於 `predictor.yaml` 的 `retrain_daily_hour`、`retrain_delay_min`。predictor 每輪開頭讀設定，所以最多約 1 分鐘生效。
 - 手動：設定頁「立即重新訓練」（`POST /prediction/retrain` 新增一筆 `predictor_requests`，已有等待中的就沿用），predictor 下一輪處理，多筆等待中的只訓練一次；或 `make predict-train`。
 - 資料：實驗的 10 場種子資料（`clothes_predict/data/*.csv`，`use_seed_data: true`）＋資料庫裡所有有效紀錄，每場權重相同。
 - 上線判斷：留一件衣物交叉驗證，新模型的 MAE 不比現行的差 0.1 h 以上（`promote_tolerance_h`）才換上。每次都記一筆 `predict_models`。
-- 模型檔：volume `predictor_models` 的 `/data/models/<version>.joblib`（約 150 KB）。檔案不見時下一輪自動重新訓練。
+- 模型檔：volume `predictor_models` 的 `/data/models/<version>.joblib`（約 150 KB）。檔案不見時改用預先訓練的模型。
 - EKF 不需要訓練；它用的先驗（乾平台、失水量）每輪從紀錄現算。
 
 ## 操作
