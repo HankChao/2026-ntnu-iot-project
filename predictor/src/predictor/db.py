@@ -136,7 +136,8 @@ class Store:
             cv = bundle.get("cv_mae")
             self._run("""
                 INSERT INTO predict_models (method, version, trained_at, n_sessions, n_garments, cv_mae_h, active)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (version) DO UPDATE SET active = EXCLUDED.active""",
                       method, bundle["version"], bundle["trained_at"], bundle["n_sessions"], bundle["n_garments"],
                       cv if cv is not None and math.isfinite(cv) else None, active)
 

@@ -32,7 +32,7 @@ make logs s=predictor
 
 每一輪（`interval_s`，預設 60 秒）：
 1. **標註**：已結束、`dry`、還沒標過的真實紀錄 → `session_labels`（規則同實驗的 `evaluate.truth`：最後 30 分鐘要走平、失水 ≥ 10 g、至少 1 小時）。
-2. **重新訓練**（隨機森林）：網站排的手動訓練（`predictor_requests`）、沒有模型時。「有新的有效紀錄 N 分鐘後」和「每天固定時間」預設關閉，在網站設定頁開啟（`app_settings` 優先於 `predictor.yaml`，兩邊預設都是 null）。資料 = 種子 10 場 + 資料庫的有效紀錄；留一件衣物交叉驗證不比現行差 0.1 h 以上才換上。模型檔在 volume `predictor_models`（`/data/models/<version>.joblib`），紀錄在 `predict_models`。
+2. **重新訓練**（隨機森林）：網站排的手動訓練（`predictor_requests`）。啟動時資料庫沒有可用模型，就直接用預先訓練好的 `models/rf-seed.joblib`（只用種子 10 場，`uv run python -m predictor.seed_model` 重新產生），不用先訓練；讀不到時才訓練一次。「有新的有效紀錄 N 分鐘後」和「每天固定時間」預設關閉，在網站設定頁開啟（`app_settings` 優先於 `predictor.yaml`，兩邊預設都是 null）。資料 = 種子 10 場 + 資料庫的有效紀錄；留一件衣物交叉驗證不比現行差 0.1 h 以上才換上。模型檔在 volume `predictor_models`（`/data/models/<version>.joblib`），紀錄在 `predict_models`。
 3. **預測**：每一場晾衣中的真實紀錄，照 `chain` 選方法 → `session_predictions`（`shown = true` 是網站顯示的；`shadow` 的方法 `shown = false`）。設定頁關掉「即時預測」時跳過。
 4. **狀態**：`predictor_status`（設定、模型版本、各步驟錯誤、下次自動訓練、最後一次訓練、這次啟動以來的錯誤、耗時），網站設定頁和衣夾詳細頁會顯示。
 

@@ -16,7 +16,7 @@ import joblib
 import pandas as pd
 from clothes_predict.data import frame_from_raw
 
-from . import chain, labels, train
+from . import chain, labels, seed_model, train
 from . import profile as profiles
 from .config import Config
 from .methods import REGISTRY, RfMethod
@@ -103,11 +103,31 @@ class Service:
             path = self.model_path(row["version"])
             self.rf.bundle = joblib.load(path) if path.exists() else None
             if self.rf.bundle is None:
-                log.warning("active model %s has no file at %s; retraining", row["version"], path)
-            else:
-                # 重啟服務不會因此多訓練一次：每日重新訓練從這個模型的訓練時間算
-                self.last_train_at = datetime.fromisoformat(self.rf.bundle["trained_at"])
+                log.warning("active model %s has no file at %s", row["version"], path)
+        if self.rf.bundle is None:
+            self.use_seed_model(store, row)
+        if self.rf.bundle is not None:
+            # 重啟服務不會因此多訓練一次：每日重新訓練從這個模型的訓練時間算
+            self.last_train_at = datetime.fromisoformat(self.rf.bundle["trained_at"])
         self.loaded = True
+
+    def use_seed_model(self, store, row: dict | None) -> None:
+        """資料庫沒有可用的模型：改用預先訓練好的種子模型（seed_model.py），記成 active，不用先訓練。
+        讀不到（沒有檔案、版本對不上）時什麼都不做，maybe_train 會因為 no_model 訓練一次。"""
+        if not self.cfg.use_seed_data or not self.cfg.seed_model:
+            return
+        path = Path(self.cfg.seed_model)
+        bundle = seed_model.load(path if path.is_absolute() else seed_model.ROOT / path)
+        if bundle is None:
+            return
+        target = self.model_path(bundle["version"])
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            joblib.dump(bundle, target)
+        if not row or row["version"] != bundle["version"]:
+            store.save_model("rf", bundle, True)
+        self.rf.bundle = bundle
+        log.info("using pre-trained model %s (cv %.2f h on %d seed sessions)", bundle["version"], bundle["cv_mae"], bundle["n_sessions"])
 
     def training_sessions(self, store) -> list[Session]:
         out = list(self.seeds)

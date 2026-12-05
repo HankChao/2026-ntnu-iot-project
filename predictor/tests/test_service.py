@@ -136,17 +136,36 @@ def first_cycle(s2_raw, tmp_path_factory):
     return svc, store, info, cfg
 
 
-def test_first_cycle_trains_and_predicts_with_rf(first_cycle):
+def test_first_cycle_uses_the_pre_trained_model_and_predicts_with_rf(first_cycle):
     svc, store, info, cfg = first_cycle
     assert info["errors"] == {}
-    assert store.models == [("rf", svc.rf.version, True)]
+    assert svc.rf.version.startswith("rf-seed-") and svc.rf.bundle["n_sessions"] == 10
+    assert store.models == [("rf", svc.rf.version, True)]   # 記成 active，沒有訓練
     assert (__import__("pathlib").Path(cfg.model_dir) / f"{svc.rf.version}.joblib").exists()
-    assert info["last_train"]["reason"] == "no_model"
+    assert info["last_train"] is None
     (p,) = store.preds
     assert p["scenario"] == "N0" and p["res"].shown.method == "rf" and p["res"].shadows == []
     assert p["offset_h"] == pytest.approx(2 / 60, abs=1 / 60)   # 原點是每分鐘中位數的那一分鐘
     assert info["sessions"] == 1 and info["predicted"] == 1 and info["by_method"] == {"rf": 1}
     assert store.beats[-1] is info
+
+
+def test_without_the_pre_trained_model_the_first_cycle_trains(s2_raw, tmp_path):
+    start = s2_raw.index[0].to_pydatetime()
+    now = start + timedelta(hours=3)
+    store = FakeStore(s2_raw.loc[:pd.Timestamp(now)], data.session_divider(S2))
+    svc = Service(Config(model_dir=str(tmp_path), seed_model=None), lambda: store, clock=lambda: now)
+    info = svc.cycle()
+    assert info["last_train"]["reason"] == "no_model" and store.models == [("rf", svc.rf.version, True)]
+
+
+def test_a_lost_model_file_falls_back_to_the_pre_trained_model(tmp_path):
+    store = FakeStore(pd.DataFrame(), None)
+    store.active_model = lambda method: {"version": "rf-gone", "cv_mae_h": 1.0}
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=True), lambda: store)
+    svc.load_active_model(store)
+    assert svc.rf.version.startswith("rf-seed-") and store.models == [("rf", svc.rf.version, True)]
+    assert svc.last_train_at == datetime.fromisoformat(svc.rf.bundle["trained_at"])
 
 
 def test_dry_weight_switches_to_ekf_with_rf_as_shadow(first_cycle):

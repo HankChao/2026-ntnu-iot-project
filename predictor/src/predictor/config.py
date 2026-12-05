@@ -20,6 +20,8 @@ class Config:
     retrain_daily_hour: int | None = None # 每天幾點（台北時間）固定重新訓練一次（None = 不自動）
     promote_tolerance_h: float = 0.1      # 新模型交叉驗證誤差最多可以比現行的差多少（小時）
     model_dir: str = "/data/models"       # 模型檔（joblib）放哪裡
+    # 預先用種子資料訓練好的模型（相對於 predictor/）；資料庫沒有可用模型時直接用它，不用先訓練。null = 不用
+    seed_model: str | None = "models/rf-seed.joblib"
 
     def __post_init__(self):
         unknown = [n for n in [*self.chain, *self.shadow] if n not in REGISTRY]

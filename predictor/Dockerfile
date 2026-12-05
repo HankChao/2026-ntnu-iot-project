@@ -14,6 +14,8 @@ RUN mkdir -p src/predictor && touch src/predictor/__init__.py && uv sync --froze
 # 種子資料（隨機森林訓練、失水量先驗用的實驗 10 場）
 COPY clothes_predict/data /srv/clothes_predict/data
 COPY predictor/predictor.yaml ./
+# 預先用種子資料訓練好的隨機森林：第一次啟動直接用，不用先訓練
+COPY predictor/models ./models
 COPY predictor/src ./src
 RUN uv sync --frozen --no-dev
 
