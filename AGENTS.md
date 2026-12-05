@@ -53,9 +53,9 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 單筆紀錄：`GET /sessions/:id`（晾衣中或已結束）、`PATCH /sessions/:id`（只限已結束：`garment_id`、`started_at`、`ended_at`；衣物要同為真/示範，時間要開始早於結束、不晚於現在、最長 48 小時，`dry` 紀錄重算 `actual_min`，`predicted_min` 保留當時的值）、`DELETE /sessions/:id`（只限已結束；晾衣中用 end `cancel`）。
 - 起始估計（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。開始晾衣時存成 `predicted_min`，也是即時預測的後備。
 - 即時預測（`livePrediction.ts`，詳見 `docs/PREDICTION.md`）：
-  - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`；**表由 app 的 `ensurePredictionSchema()` 建立**（migration 014），predictor 不建表、只寫這四張、不碰示範資料。
+  - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`，以及 `predictor_requests` 的 `started_at`/`done_at`/`result`；**表由 app 的 `ensurePredictionSchema()` 建立**（migration 014），predictor 不建表、只寫這些、不碰示範資料。
   - 晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`。最新預測超過 5 分鐘、`prediction_enabled` 關閉或示範紀錄時 `source = 'baseline'`、`eta_at` = 起始估計。網站**不能依賴**預測服務。
-  - `GET /sessions/:id/prediction`（預測歷史與 EKF 曲線）、`GET /prediction/status`、`POST/DELETE /garments/:id/dry-weight`（`source: clip` 讀衣夾目前重量，或 `manual` 克數 + `clip_weight_g`）。衣物列表多 `dry_weight_g`、`dry_weight_source`、`dry_weight_at`、`valid_records`。
+  - `GET /sessions/:id/prediction`（預測歷史與 EKF 曲線）、`GET /prediction/status`、`POST /prediction/retrain`（排手動重新訓練，等待中的沿用）、`POST/DELETE /garments/:id/dry-weight`（`source: clip` 讀衣夾目前重量，或 `manual` 克數 + `clip_weight_g`）。衣物列表多 `dry_weight_g`、`dry_weight_source`、`dry_weight_at`、`valid_records`。
   - 改紀錄時間會刪掉它的 `session_labels`，讓 predictor 重標。
   - 方法在 `predictor/predictor.yaml` 的 `chain`（依序嘗試）與 `shadow`（只存不顯示）切換；新增方法在 `predictor/src/predictor/methods/` 實作並註冊，網站不用改。
 - **示範資料**：和真資料存在同一組表（`clips`、`garments`、`drying_sessions`），以 `is_demo = true` 標記。
@@ -83,7 +83,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 天氣圖表 `components/weather/WeatherChart.vue`（戶外天氣頁、單筆晾衣紀錄頁最下面）讀 `/stored`，時間軸和感測曲線共用 `utils/timeAxis.ts`。
 
 ### 全站設定（`/api/v1/settings`）
-`GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
+`GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`）、`predict_retrain_hour`（0–23/null，預設 3）、`predict_retrain_delay_min`（0–1440/null，預設 30；兩者優先於 `predictor.yaml`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
 
 ## 指令
 

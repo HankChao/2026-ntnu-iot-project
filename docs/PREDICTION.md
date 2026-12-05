@@ -10,8 +10,8 @@
 ESP32 ──MQTT──▶ app（Bun）──▶ PostgreSQL ◀──讀原始資料、寫預測── predictor（Python，每 60 秒一輪）
                    │              ▲
                    │              └── session_predictions / session_labels / predict_models / predictor_status
-                   ▼
-                 web：GET /sessions/active 的 live 欄位、/sessions/:id/prediction、/prediction/status
+                   ▼                  （predictor_requests：網站排的手動重新訓練）
+                 web：GET /sessions/active 的 live 欄位、/sessions/:id/prediction、/prediction/status、設定頁
 ```
 
 | 誰 | 做什麼 |
@@ -23,14 +23,15 @@ ESP32 ──MQTT──▶ app（Bun）──▶ PostgreSQL ◀──讀原始資
 
 ### 資料表歸屬
 
-資料表都由 app 建立。predictor **只寫**下面四張，其他表一律只讀，示範資料（`is_demo`）完全不碰。
+資料表都由 app 建立。predictor **只寫**下面的表，其他表一律只讀，示範資料（`is_demo`）完全不碰。
 
 | 表 | 內容 |
 | --- | --- |
 | `session_predictions` | 每輪每場一筆（顯示的方法 `shown = true`，比較用的 shadow 方法 `false`）：`eta_at`、`progress`（0–1，隨機森林是時間比例）、`curve`（EKF 的濾波重量和未來重量，小時從 `started_at` 算）、`scenario`、`model_version` |
 | `session_labels` | 已結束 `dry` 紀錄的離線真值：`valid`、`reason`、`w0_g`、`w_end_g`（乾平台）、`loss_g`、`t_dry_h`、`rate_gph`。改紀錄時間時 app 會刪掉，讓 predictor 重新標 |
 | `predict_models` | 每次訓練一筆，每個方法最多一個 `active` |
-| `predictor_status` | 單列（`id = 1`）：最後一輪的時間、設定、模型版本、各步驟錯誤 |
+| `predictor_status` | 單列（`id = 1`）：最後一輪的時間、設定、模型版本、各步驟錯誤、`schedule`（下次自動訓練）、`last_train`、`recent_errors` |
+| `predictor_requests` | 網站排的手動重新訓練（`kind = 'retrain'`）。app 新增，predictor 只填 `started_at`、`done_at`、`result`（訓練結果或 `{error}`） |
 
 app 只在 `garments`（`dry_weight_g`、`dry_weight_source`、`dry_weight_at`）和 `clips`（`clip_weight_g`）加欄位。
 
@@ -91,7 +92,9 @@ shadow: [rf]       # 另外算、只存不顯示，累積線上比較的資料
 
 ## 訓練
 
-- 時機：沒有模型時（第一次啟動）、新增有效紀錄 30 分鐘後、每天台北時間 3 點（重啟不會多訓練一次）。`make predict-train` 可立即訓練。
+- 時機：沒有模型時（第一次啟動）、新增有效紀錄 30 分鐘後、每天台北時間 3 點（重啟不會多訓練一次；當天改成較晚的時間，當天仍會訓練）。
+- 兩個時間在**設定頁「乾燥預測」**調整（`app_settings` 的 `predict_retrain_hour`、`predict_retrain_delay_min`，`null` = 不自動），優先於 `predictor.yaml` 的 `retrain_daily_hour`、`retrain_delay_min`。predictor 每輪開頭讀設定，所以最多約 1 分鐘生效。
+- 手動：設定頁「立即重新訓練」（`POST /prediction/retrain` 新增一筆 `predictor_requests`，已有等待中的就沿用），predictor 下一輪處理，多筆等待中的只訓練一次；或 `make predict-train`。
 - 資料：實驗的 10 場種子資料（`clothes_predict/data/*.csv`，`use_seed_data: true`）＋資料庫裡所有有效紀錄，每場權重相同。
 - 上線判斷：留一件衣物交叉驗證，新模型的 MAE 不比現行的差 0.1 h 以上（`promote_tolerance_h`）才換上。每次都記一筆 `predict_models`。
 - 模型檔：volume `predictor_models` 的 `/data/models/<version>.joblib`（約 150 KB）。檔案不見時下一輪自動重新訓練。
@@ -110,7 +113,9 @@ make test-predict               # pytest（本機需要 uv）
 
 不想停服務、只想讓網站不用即時預測：設定頁關掉「即時預測」。預測服務仍會標註和訓練，只是不寫預測。
 
-狀態：實體衣夾的詳細頁「乾燥預測」區塊，或 `GET /api/v1/clothes/prediction/status`（`online` = 3 分鐘內有跑過一輪）。
+狀態：設定頁的「服務健康檢測」和「乾燥預測」區塊（模型、自動訓練排程、手動訓練、錯誤）、實體衣夾的詳細頁，或 `GET /api/v1/clothes/prediction/status`（`online` = 3 分鐘內有跑過一輪）。
+
+錯誤：每一步（標註、手動訓練、自動訓練、預測、各方法）出錯只記在狀態裡，服務不會停。`recent_errors` 依「步驟 + 訊息」合併，記次數和第一次、最後一次的時間，最多 20 種，只保留這次啟動以來的（存在記憶體）；完整紀錄看 `make logs s=predictor`。
 
 ## API（`/api/v1/clothes`）
 
@@ -118,10 +123,11 @@ make test-predict               # pytest（本機需要 uv）
 | --- | --- |
 | `GET /sessions/active` 等 | 每筆晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`；已結束的是 `null` |
 | `GET /sessions/:id/prediction` | 這場所有預測（`history`，含 shadow）和最新一條 EKF 曲線（`curve`） |
-| `GET /prediction/status` | `{status: {enabled, online, updated_at, info, models}}` |
+| `GET /prediction/status` | `{status: {enabled, online, updated_at, info, models, requests}}`（`requests` = 最近 5 筆手動訓練） |
+| `POST /prediction/retrain` | 排一次手動重新訓練：新增回 201，沿用等待中的回 200，沒有資料庫回 503 |
 | `POST /garments/:id/dry-weight`、`DELETE …` | 設定、清除乾重 |
 | `PATCH /clips/:id` | 多接受 `clip_weight_g`（0–1000 或 null） |
-| `GET/PATCH /api/v1/settings` | 多一個 `prediction_enabled`（預設 true） |
+| `GET/PATCH /api/v1/settings` | 多 `prediction_enabled`（預設 true）、`predict_retrain_hour`（0–23 或 null，預設 3）、`predict_retrain_delay_min`（0–1440 或 null，預設 30） |
 
 現有欄位都沒改（`predicted_min` 照舊是起始估計），只加欄位。
 
@@ -137,5 +143,5 @@ make test-predict               # pytest（本機需要 uv）
 ## 驗證
 
 - `predictor/tests/test_parity.py`：EKF（H、N1）和隨機森林（N0）逐場等於實驗 C 的結果。
-- `predictor/tests/test_service.py`：資料庫形狀的原始讀值和實驗的 `load_session` 一致、重量換算等於 app（衣夾-01：(169540 − 105836) ÷ 393.2 ≈ 162.0 g）、一輪的流程、每日重訓排程。
-- `app/tests/prediction.test.ts`：`live` 的來源、逾時退回、乾重 API 檢查、沒有資料庫時回 503。
+- `predictor/tests/test_service.py`：資料庫形狀的原始讀值和實驗的 `load_session` 一致、重量換算等於 app（衣夾-01：(169540 − 105836) ÷ 393.2 ≈ 162.0 g）、一輪的流程、每日重訓排程、網站設定改排程、手動訓練只跑一次、錯誤合併。
+- `app/tests/prediction.test.ts`：`live` 的來源、逾時退回、乾重 API 檢查、重新訓練設定的檢查、沒有資料庫時回 503。
