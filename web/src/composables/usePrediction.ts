@@ -90,20 +90,43 @@ export async function fetchSessionPrediction(sessionId: string): Promise<Session
   };
 }
 
+export interface PredictorError { step: string; message: string; firstAt: number; lastAt: number; count: number }
+export interface PredictorRequest { id: number; requestedAt: number; startedAt: number | null; doneAt: number | null; result: Record<string, unknown> | null }
 export interface PredictorStatus {
   enabled: boolean; online: boolean; updatedAt: number | null;
-  chain: string[]; shadow: string[]; errors: Record<string, string>; version: string | null;
+  chain: string[]; shadow: string[]; errors: Record<string, string>; version: string | null; cycleMs: number | null;
   models: { method: string; version: string; trainedAt: number; nSessions: number; cvMaeH: number | null }[];
+  // Next automatic retrains as the predictor sees them (its last run).
+  schedule: { dailyHour: number | null; delayMin: number | null; newRecordsAt: number | null; nextDailyAt: number | null } | null;
+  lastTrain: { at: number; reason: string; version: string; cvMaeH: number | null; nSessions: number; promoted: boolean } | null;
+  recentErrors: PredictorError[];   // newest first, one entry per distinct error
+  requests: PredictorRequest[];     // retrain requests from the site, newest first
 }
+const time = (value: unknown) => (value ? new Date(value as string).getTime() : null);
 export async function fetchPredictorStatus(): Promise<PredictorStatus> {
   const data = (await get('/prediction/status')).status;
   const info = data.info ?? {};
+  const sc = info.schedule, lt = info.last_train;
   return {
-    enabled: data.enabled, online: data.online, updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : null,
-    chain: info.chain ?? [], shadow: info.shadow ?? [], errors: info.errors ?? {}, version: info.version ?? null,
+    enabled: data.enabled, online: data.online, updatedAt: time(data.updated_at),
+    chain: info.chain ?? [], shadow: info.shadow ?? [], errors: info.errors ?? {}, version: info.version ?? null, cycleMs: info.cycle_ms ?? null,
     models: (data.models ?? []).map((m: any) => ({
       method: m.method, version: m.version, trainedAt: new Date(m.trained_at).getTime(), nSessions: m.n_sessions, cvMaeH: m.cv_mae_h,
     })),
+    schedule: sc ? { dailyHour: sc.daily_hour ?? null, delayMin: sc.delay_min ?? null, newRecordsAt: time(sc.new_records_at), nextDailyAt: time(sc.next_daily_at) } : null,
+    lastTrain: lt ? { at: time(lt.at)!, reason: lt.reason, version: lt.version, cvMaeH: lt.cv_mae_h ?? null, nSessions: lt.n_sessions, promoted: !!lt.promoted } : null,
+    recentErrors: (info.recent_errors ?? []).map((e: any) => ({ step: e.step, message: e.message, firstAt: time(e.first_at)!, lastAt: time(e.last_at)!, count: e.count ?? 1 })),
+    requests: (data.requests ?? []).map((r: any) => ({ id: r.id, requestedAt: time(r.requested_at)!, startedAt: time(r.started_at), doneAt: time(r.done_at), result: r.result ?? null })),
   };
 }
+
+// Queues a retrain for the predictor's next run; a request still waiting is reused.
+export async function requestRetrain(): Promise<void> {
+  const response = await apiFetch(`${API}/prediction/retrain`, { method: 'POST', cache: 'no-store' });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
+}
+
+export const TRAIN_REASON: Record<string, string> = { manual: '手動', daily: '每日', new_records: '新紀錄', no_model: '第一次' };
+export const STEP_TEXT: Record<string, string> = { label: '標註紀錄', request: '手動訓練', train: '自動訓練', predict: '預測', ekf: 'EKF', rf: '隨機森林' };
 /* eslint-enable @typescript-eslint/no-explicit-any */
