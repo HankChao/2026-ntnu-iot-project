@@ -8,8 +8,9 @@ chain: [ekf, rf]
 shadow: [rf]
 interval_s: 60
 use_seed_data: true
-# 網站設定頁（app_settings 的 predict_retrain_delay_min / predict_retrain_hour）有設定時以網站為準
-retrain_delay_min: 30
-retrain_daily_hour: 3
+# 自動重新訓練預設關閉（null）；在網站設定頁開啟（app_settings 的 predict_retrain_delay_min /
+# predict_retrain_hour，有設定時以網站為準）。沒有模型時（第一次啟動）一律會訓練一次。
+retrain_delay_min: null   # 有新的有效紀錄後幾分鐘，例如 30
+retrain_daily_hour: null  # 每天幾點（台北時間），例如 3
 promote_tolerance_h: 0.1
 model_dir: /data/models

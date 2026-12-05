@@ -92,8 +92,8 @@ shadow: [rf]       # 另外算、只存不顯示，累積線上比較的資料
 
 ## 訓練
 
-- 時機：沒有模型時（第一次啟動）、新增有效紀錄 30 分鐘後、每天台北時間 3 點（重啟不會多訓練一次；當天改成較晚的時間，當天仍會訓練）。
-- 兩個時間在**設定頁「乾燥預測」**調整（`app_settings` 的 `predict_retrain_hour`、`predict_retrain_delay_min`，`null` = 不自動），優先於 `predictor.yaml` 的 `retrain_daily_hour`、`retrain_delay_min`。predictor 每輪開頭讀設定，所以最多約 1 分鐘生效。
+- 時機：沒有模型時（第一次啟動）一定訓練一次；其他**預設只有手動**。自動訓練要自己開：「每天固定訓練」（例如台北時間 3 點，重啟不會多訓練一次；當天改成較晚的時間，當天仍會訓練）和「有新紀錄後」（新增有效紀錄 N 分鐘後）。
+- 兩個時間在**設定頁「乾燥預測」**開啟（`app_settings` 的 `predict_retrain_hour`、`predict_retrain_delay_min`，`null` = 不自動，預設都是 `null`），優先於 `predictor.yaml` 的 `retrain_daily_hour`、`retrain_delay_min`。predictor 每輪開頭讀設定，所以最多約 1 分鐘生效。
 - 手動：設定頁「立即重新訓練」（`POST /prediction/retrain` 新增一筆 `predictor_requests`，已有等待中的就沿用），predictor 下一輪處理，多筆等待中的只訓練一次；或 `make predict-train`。
 - 資料：實驗的 10 場種子資料（`clothes_predict/data/*.csv`，`use_seed_data: true`）＋資料庫裡所有有效紀錄，每場權重相同。
 - 上線判斷：留一件衣物交叉驗證，新模型的 MAE 不比現行的差 0.1 h 以上（`promote_tolerance_h`）才換上。每次都記一筆 `predict_models`。
@@ -127,7 +127,7 @@ make test-predict               # pytest（本機需要 uv）
 | `POST /prediction/retrain` | 排一次手動重新訓練：新增回 201，沿用等待中的回 200，沒有資料庫回 503 |
 | `POST /garments/:id/dry-weight`、`DELETE …` | 設定、清除乾重 |
 | `PATCH /clips/:id` | 多接受 `clip_weight_g`（0–1000 或 null） |
-| `GET/PATCH /api/v1/settings` | 多 `prediction_enabled`（預設 true）、`predict_retrain_hour`（0–23 或 null，預設 3）、`predict_retrain_delay_min`（0–1440 或 null，預設 30） |
+| `GET/PATCH /api/v1/settings` | 多 `prediction_enabled`（預設 true）、`predict_retrain_hour`（0–23 或 null，預設 null）、`predict_retrain_delay_min`（0–1440 或 null，預設 null） |
 
 現有欄位都沒改（`predicted_min` 照舊是起始估計），只加欄位。
 

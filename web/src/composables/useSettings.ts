@@ -11,7 +11,7 @@ export interface Settings {
   demo_data: boolean; prediction_enabled: boolean;
   predict_retrain_hour: number | null; predict_retrain_delay_min: number | null;
 }
-const DEFAULTS: Omit<Settings, 'demo_data'> = { prediction_enabled: true, predict_retrain_hour: 3, predict_retrain_delay_min: 30 };
+const DEFAULTS: Omit<Settings, 'demo_data'> = { prediction_enabled: true, predict_retrain_hour: null, predict_retrain_delay_min: null };
 
 const CACHE_KEY = 'clothes-settings-cache';
 // The demo switch used to be stored under this key; read it once so nobody's choice flips on upgrade.

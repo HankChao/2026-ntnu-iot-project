@@ -177,7 +177,7 @@ def test_a_finished_record_is_labelled_and_schedules_a_retrain(s2_raw, tmp_path)
     store = FakeStore(s2_raw, data.session_divider(S2))
     store.ended = [dict(id="done-1", clip_id=CLIP, garment_id=str(uuid.uuid4()), started_at=start, ended_at=end, outcome="dry")]
     now = [end + timedelta(minutes=1)]
-    svc = Service(Config(model_dir=str(tmp_path)), lambda: store, clock=lambda: now[0])
+    svc = Service(Config(model_dir=str(tmp_path), retrain_delay_min=30), lambda: store, clock=lambda: now[0])
     svc.rf.bundle = {"version": "rf-old", "cv_mae": 9.9}   # 假裝已有模型，避免第一輪就為 no_model 訓練
     svc.loaded = True
     svc.last_train_at = now[0]
@@ -216,7 +216,7 @@ def test_a_broken_step_is_reported_not_raised(s2_raw, tmp_path):
 def test_daily_retrain_runs_once_per_day_and_not_on_restart(tmp_path):
     """台北 03:00 換日；載入的模型若是這個時段訓練的，重啟後不會再訓練。"""
     tpe = __import__("zoneinfo").ZoneInfo("Asia/Taipei")
-    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: None)
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False, retrain_daily_hour=3), lambda: None)
     assert svc.daily_due_at(datetime(2026, 12, 5, 2, 59, tzinfo=tpe)) == datetime(2026, 12, 4, 3, 0, tzinfo=tpe)
     assert svc.daily_due_at(datetime(2026, 12, 5, 3, 0, tzinfo=tpe)) == datetime(2026, 12, 5, 3, 0, tzinfo=tpe)
     trained = datetime(2026, 12, 5, 19, 0, tzinfo=tpe)
@@ -259,7 +259,7 @@ def test_site_settings_change_the_retrain_schedule(tmp_path):
     """網站設定優先於 predictor.yaml；null 關掉那一種自動重新訓練。"""
     tpe = __import__("zoneinfo").ZoneInfo("Asia/Taipei")
     now = [datetime(2026, 12, 5, 10, 0, tzinfo=tpe)]
-    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: None, clock=lambda: now[0])
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False, retrain_daily_hour=3), lambda: None, clock=lambda: now[0])
     svc.rf.bundle = {"version": "rf-x"}
     svc.last_train_at = now[0]
     trains = fake_trainer(svc)
@@ -277,12 +277,32 @@ def test_site_settings_change_the_retrain_schedule(tmp_path):
 
     # 有新紀錄、延遲 30 分鐘 → 改成 null 取消 → 改成 5 分鐘從出現新紀錄的時間重算
     svc.retrain_scheduled_from = now[0]
-    svc.retrain_at = now[0] + timedelta(minutes=30)
+    svc.apply_settings({"predict_retrain_hour": None, "predict_retrain_delay_min": 30})
+    assert svc.retrain_at == now[0] + timedelta(minutes=30)
     svc.apply_settings({"predict_retrain_hour": None, "predict_retrain_delay_min": None})
     assert svc.retrain_at is None
     svc.apply_settings({"predict_retrain_hour": None, "predict_retrain_delay_min": 5})
     assert svc.retrain_at == now[0] + timedelta(minutes=5)
     assert svc.apply_settings({"prediction_enabled": False}) is False
+
+
+def test_automatic_retraining_is_off_by_default(tmp_path):
+    """預設（predictor.yaml、Config）不自動重新訓練；只有沒有模型時訓練一次，其餘要在網站開啟或手動。"""
+    from predictor.config import load
+    shipped = load()
+    assert shipped.retrain_daily_hour is None and shipped.retrain_delay_min is None
+    tpe = __import__("zoneinfo").ZoneInfo("Asia/Taipei")
+    now = [datetime(2026, 12, 5, 10, 0, tzinfo=tpe)]
+    svc = Service(Config(model_dir=str(tmp_path), use_seed_data=False), lambda: None, clock=lambda: now[0])
+    svc.apply_settings({})
+    trains = fake_trainer(svc)
+    svc.maybe_train(None)
+    assert trains == ["no_model"]
+    svc.rf.bundle = {"version": "rf-x"}
+    svc.retrain_scheduled_from = now[0]   # 有新紀錄也不排
+    now[0] += timedelta(days=3)
+    svc.maybe_train(None)
+    assert trains == ["no_model"] and svc.schedule(now[0]) == dict(daily_hour=None, delay_min=None, new_records_at=None, next_daily_at=None)
 
 
 def test_a_retrain_requested_on_the_site_runs_once_and_reports_back(s2_raw, tmp_path):

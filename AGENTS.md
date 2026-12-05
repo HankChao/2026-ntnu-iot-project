@@ -83,7 +83,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 天氣圖表 `components/weather/WeatherChart.vue`（戶外天氣頁、單筆晾衣紀錄頁最下面）讀 `/stored`，時間軸和感測曲線共用 `utils/timeAxis.ts`。
 
 ### 全站設定（`/api/v1/settings`）
-`GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`）、`predict_retrain_hour`（0–23/null，預設 3）、`predict_retrain_delay_min`（0–1440/null，預設 30；兩者優先於 `predictor.yaml`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
+`GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`）、`predict_retrain_hour`（0–23/null）、`predict_retrain_delay_min`（0–1440/null；兩者預設 null = 不自動訓練，優先於 `predictor.yaml`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
 
 ## 指令
 

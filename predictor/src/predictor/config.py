@@ -16,8 +16,8 @@ class Config:
     shadow: list[str] = field(default_factory=lambda: ["rf"])         # 另外算、只存不顯示（線上比較用）
     interval_s: int = 60                  # 多久預測一次
     use_seed_data: bool = True            # 隨機森林訓練、失水量先驗要不要加上實驗的 10 場
-    retrain_delay_min: int = 30           # 有新的有效紀錄後，等多久再重新訓練
-    retrain_daily_hour: int = 3           # 每天幾點（台北時間）固定重新訓練一次
+    retrain_delay_min: int | None = None  # 有新的有效紀錄後，等多久再重新訓練（None = 不自動）
+    retrain_daily_hour: int | None = None # 每天幾點（台北時間）固定重新訓練一次（None = 不自動）
     promote_tolerance_h: float = 0.1      # 新模型交叉驗證誤差最多可以比現行的差多少（小時）
     model_dir: str = "/data/models"       # 模型檔（joblib）放哪裡
 

@@ -12,9 +12,9 @@ export const SETTING_DEFS = {
   prediction_enabled: { default: true, valid: (value: unknown) => typeof value === 'boolean' },
   // Automatic retraining of the predictor's random forest, read by the predictor every run.
   // Hour of the day (Taipei) for the daily retrain, or null for none.
-  predict_retrain_hour: { default: 3, valid: (value: unknown) => value === null || intIn(value, 0, 23) },
-  // Minutes after a new valid record before retraining, or null to wait for the daily one.
-  predict_retrain_delay_min: { default: 30, valid: (value: unknown) => value === null || intIn(value, 0, 1440) },
+  predict_retrain_hour: { default: null, valid: (value: unknown) => value === null || intIn(value, 0, 23) },
+  // Minutes after a new valid record before retraining, or null for none. Both default to off: retrain by hand.
+  predict_retrain_delay_min: { default: null, valid: (value: unknown) => value === null || intIn(value, 0, 1440) },
 } satisfies Record<string, Def>;
 export type SettingKey = keyof typeof SETTING_DEFS;
 export type Settings = {

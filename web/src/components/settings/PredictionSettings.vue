@@ -32,7 +32,7 @@
           <label for="ps-delay">有新紀錄後</label>
           <select id="ps-delay" class="ui-select" :value="String(settings.predict_retrain_delay_min)" :disabled="saving"
             @change="save({ predict_retrain_delay_min: parseNullable(($event.target as HTMLSelectElement).value) })">
-            <option value="null">不自動（等每天固定的）</option>
+            <option value="null">不自動</option>
             <option v-for="m in DELAYS" :key="m" :value="String(m)">{{ delayText(m) }}</option>
           </select>
         </div>
@@ -119,7 +119,7 @@ const scheduleText = computed(() => {
   if (sc.nextDailyAt) parts.push(`下次每日訓練 ${when(sc.nextDailyAt)}`);
   // The predictor reads the settings at the start of each run, so a change shows up within a minute.
   const stale = sc.dailyHour !== settings.predict_retrain_hour || sc.delayMin !== settings.predict_retrain_delay_min;
-  return (parts.length ? parts.join('；') : '目前沒有排定的自動訓練') + (stale ? '（設定剛改，下一輪生效）' : '');
+  return (parts.length ? parts.join('；') : '目前沒有開啟自動訓練，只在按「立即重新訓練」時訓練') + (stale ? '（設定剛改，下一輪生效）' : '');
 });
 
 // ---------------------------------------------------------------- manual retraining
