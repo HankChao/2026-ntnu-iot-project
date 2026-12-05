@@ -14,23 +14,32 @@ resolution-markers = [
 name = "clothes-predict"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["experiment"]
 dependencies = [
-    { name = "lightgbm" },
-    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pandas" },
     { name = "scikit-learn" },
+]
+
+[package.dev-dependencies]
+experiment = [
+    { name = "lightgbm" },
+    { name = "matplotlib" },
     { name = "scipy" },
     { name = "xgboost" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "lightgbm", specifier = ">=4.7.0" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pandas", specifier = ">=3.1.1" },
     { name = "scikit-learn", specifier = ">=1.9.1" },
+]
+
+[package.metadata.requires-dev]
+experiment = [
+    { name = "lightgbm", specifier = ">=4.7.0" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "scipy", specifier = ">=1.18.1" },
     { name = "xgboost", specifier = ">=3.4.1" },
 ]

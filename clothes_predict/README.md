@@ -1,7 +1,7 @@
 # clothes_predict — 衣物乾燥進度與時間預測（Python 實驗）
 
 用 `data/*.csv` 的衣夾原始資料（可用環境變數 `CLOTHES_DATA_DIR` 指到別的資料夾），測試「目前乾燥進度」、「過去＋未來的乾燥曲線」、「預測乾燥時間」的方法。
-驗證完之後要移到 `iot_server/app`（Bun + Hono）。
+這裡同時是演算法核心：`src/clothes_predict/` 會被正式預測服務 `iot_server/predictor`（Python）直接引用，線上跑的就是這裡驗證過的同一份程式碼（實驗 C 的選型）。
 
 ```bash
 cd clothes_predict
@@ -30,9 +30,12 @@ uv run python scripts/plot_cost_accuracy.py    # 14. 實驗 C 的圖 → out/C_c
 
 每個 script 都可以單獨跑。共用的程式在 `src/clothes_predict/`：
 - `data.py`：讀 CSV、晾衣區段 `SESSIONS`、衣物乾燥基準 `GARMENTS`、感測值換算（公克、歐姆），濾掉 HX711 讀值失敗，取 1 分鐘中位數（模擬正式環境每分鐘一筆）；`obs_frame` 產生每分鐘的觀測 `obs`
-- `models.py`：乾燥曲線模型（純函式，可以照抄成 TypeScript）
+- `models.py`：乾燥曲線模型（純函式）
+- `ekf.py`：EKF 本體（`scripts/predict_kalman.py` 只是命令列）
 - `evaluate.py`：真值、三種情境的 `fold`／`profile`、線上回放（每分鐘一筆、每 10 分鐘問一次預測）、共用指標與配對比較
 - `ml.py`：特徵式模型的特徵、訓練與預測
+
+依賴分兩層（`pyproject.toml`）：核心只有 numpy、pandas、scikit-learn，正式服務只裝這些；matplotlib、scipy、xgboost、lightgbm 在 `experiment` 依賴群組，`default-groups` 讓這個資料夾的 `uv sync`／`uv run` 照常全部安裝。核心模組不能在 import 時載入 matplotlib（`setup_font`、`plot_results` 都是用到時才 import）。
 
 `compare_ml_methods.py` 用到 xgboost／lightgbm，需要 OpenMP。沒有 `brew install libomp` 時，腳本會自動借用 scikit-learn 內附的 libomp 重新啟動，不用另外處理。
 
@@ -98,9 +101,9 @@ t(m*) = (Mc/R) · ln((exp(m0/Mc) - 1) / (exp(m*/Mc) - 1))     ← 到乾的時�
 ```
 R 是等速期的蒸發速率，Mc 是臨界含水量（目前固定為總水量的 20%）。對照組是指數模型 `m = m0·exp(-k t)`。
 
-## 方法 A：EKF（`predict_kalman.py`）
+## 方法 A：EKF（`src/clothes_predict/ekf.py`，命令列 `predict_kalman.py`）
 
-- **狀態** `[m, log R, Wd]`，量測 `W = Wd + m`；速率取 log 保證為正。Jacobian 用數值微分，TypeScript 版也照這樣寫。
+- **狀態** `[m, log R, Wd]`，量測 `W = Wd + m`；速率取 log 保證為正。Jacobian 用數值微分。
 - **先驗**：只從 profile 拿（見「實驗 B 設計」）。profile 有乾重 wd 時用乾重先驗 Wd ~ N(wd, wd_sd)，沒有時用失水量先驗 m ~ N(loss, loss_sd)。
 - **速率初值**（`--rate`）：`global` 固定 7.6 g/h（預設）；`hist` 用這件衣物過去的等速期速率；`hist_vpd` 再乘上 VPD_現在 ÷ VPD_過去，之後每 30 分鐘依 VPD 變化調整 log R（實驗 B6 用）。
 - 開始時 m 和 Wd 設為完全負相關（m + Wd = 目前讀值）。掛上後前 5 分鐘取中位數初始化，前 10 分鐘的晃動不算風。
@@ -537,12 +540,13 @@ EKF 用 EKF-純重量，RF 用 RF-30/d6。
 | **存活分析（Cox／Weibull AFT）** | 30+ 場 | 把「乾了」當事件，可以處理提早收衣（censored）的紀錄 | Python 容器 |
 | **序列模型（GRU／TCN／Transformer）** | 數百場 | 直接吃原始序列輸出剩餘時間 | Python 容器，目前不建議 |
 
-建議順序：先把 EKF 兩段式＋**乾重先驗**＋ADS 融合放進 Bun。累積到 30 場以上、有材質標籤後，再考慮在 Python 容器訓練 LightGBM，把 EKF 的狀態當特徵（混合式）。
+建議順序（實驗 C 後更新）：正式環境先用 EKF-純重量＋**乾重先驗**，沒有乾重時用 RF-30/d6 −溫濕度，都放在 Python 預測服務。實驗 C2 顯示「EKF 狀態當 ML 特徵」在目前 10 場沒有幫助；累積到 30 場以上、有材質標籤後再重驗。
 
-## 移植到 iot_server 的備忘
+## 部署到 iot_server 的備忘
 
-- EKF 一次處理一筆，正好接在 `clothes/raw` ingest 後面。每個進行中的晾衣 session 存 `x[3]`、`P[3][3]`、`w0`、`t_last`（可以放 `drying_sessions` 的 JSONB 欄位）。
-- 正式資料每分鐘一筆（10 次中位數），和這裡 `load_session(period="1min")` 的設定一樣。
-- 掛上後前 5 分鐘不更新（還在晃）。session 開始的時間點就是使用者按下開始。
-- 碰衣夾時會 10 秒一筆，而且讀值會亂跳：EKF 有 25σ 門檻擋掉，也可以先不處理 touch 觸發的那幾筆。
-- EKF 的 ADS 偵測需要保留最近 15 筆 ADS 和歷史最低值；風的偵測需要韌體多傳一個欄位。
+依實驗 C 的結論，EKF 和 RF 都放在 Python 預測服務 `iot_server/predictor`，Bun 後端不移植 EKF，只讀預測結果、保留歷史平均當起始估計和後備。
+- 正式環境的 EKF 設定：`EKF(prior, "twophase", wind="off", ads=False)`。服務每次用整場資料重算（單次約 20 ms），不用保存濾波狀態。
+- 正式資料每分鐘一筆（10 次中位數），和這裡 `load_session(period="1min")` 的設定一樣；碰衣夾時 10 秒一筆，要先取 1 分鐘中位數。
+- 掛上後前 5 分鐘不更新（還在晃）；ML 第 10 分鐘起才預測。session 開始的時間點就是使用者按下開始。
+- 碰衣夾時讀值會亂跳：EKF 有 25σ 門檻擋掉。
+- 乾重先驗：有歷史用乾平台平均（`evaluate.profile` 的 H 規則），有實測用實測值；兩者都沒有交給 RF。標註真值用 `evaluate.truth` 的定義（最後 30 分鐘平台、進度 ≥ 0.95 持續 10 分鐘）。

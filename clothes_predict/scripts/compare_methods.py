@@ -18,7 +18,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 from predict_curve_fit import CurveFit  # noqa: E402
 from predict_history_mean import HistoryMean  # noqa: E402
-from predict_kalman import EKF  # noqa: E402
+from clothes_predict.ekf import EKF  # noqa: E402
 
 from clothes_predict import evaluate  # noqa: E402
 from clothes_predict.data import CSV_DIR, setup_font  # noqa: E402

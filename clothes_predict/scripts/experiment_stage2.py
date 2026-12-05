@@ -29,7 +29,7 @@ import json  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from predict_kalman import EKF  # noqa: E402
+from clothes_predict.ekf import EKF  # noqa: E402
 
 from clothes_predict import evaluate  # noqa: E402
 from clothes_predict import plotstyle as ps  # noqa: E402

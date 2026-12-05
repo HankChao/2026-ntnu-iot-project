@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-import matplotlib
 import numpy as np
 import pandas as pd
 
@@ -15,7 +14,8 @@ DEBUG_DIR = OUT_DIR / "debug"                               # 除錯用的圖（
 
 
 def setup_font() -> None:
-    """讓 matplotlib 顯示中文（macOS 內建字型）。"""
+    """讓 matplotlib 顯示中文（macOS 內建字型）。matplotlib 只有畫圖時才載入（正式服務不裝）。"""
+    import matplotlib
     matplotlib.rcParams["font.sans-serif"] = ["PingFang TC", "Heiti TC", "Hiragino Sans GB", "Arial Unicode MS", "DejaVu Sans"]
     matplotlib.rcParams["axes.unicode_minus"] = False
 

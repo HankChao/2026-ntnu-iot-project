@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
@@ -273,6 +272,8 @@ def print_summary(results, name):
 
 
 def plot_results(results, name):
+    import matplotlib.pyplot as plt   # 只有畫圖時才載入（正式服務不裝 matplotlib）
+
     n = len(results)
     fig, axes = plt.subplots(n, 3, figsize=(17, 3.3 * n), gridspec_kw=dict(width_ratios=[2.2, 1.2, 1.2]))
     colors = {0.25: "#d1495b", 0.5: "#edae49", 0.75: "#00798c"}
