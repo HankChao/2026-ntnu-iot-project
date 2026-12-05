@@ -1,0 +1,87 @@
+"""把各方法放在一起比：預測乾燥時間的誤差隨「經過時間 / 實際乾燥時間」的變化。
+
+    uv run python scripts/compare_methods.py
+
+指標（只看還沒乾的期間 20%~90%）：
+    ETA MAE：|預測乾燥時間 - 實際| 的平均（小時）
+    相對誤差：同上除以實際乾燥時間
+    進度 MAE：線上估計進度和真值的平均差
+另外分開列出舊 5 場（參數是看它們調的）與 S6 以後（參數凍結後的外部驗證），以及 S4（有開電風扇）在「最後一次開風扇後 15/30/60 分鐘」的預測：
+開風扇前不可能知道之後會開，所以看的是開了以後多快修正。
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).parent))
+from predict_curve_fit import CurveFit  # noqa: E402
+from predict_history_mean import HistoryMean  # noqa: E402
+from clothes_predict.ekf import EKF  # noqa: E402
+
+from clothes_predict import evaluate  # noqa: E402
+from clothes_predict.data import CSV_DIR, setup_font  # noqa: E402
+
+# EKF 內部消融：只跑 H 情境（有紀錄的 8 場）。乾重先驗來源的比較在 experiment_stage2.py（B2）。
+METHODS = [
+    ("EKF 兩段式 風+ADS", lambda p: EKF(p, "twophase", "inflate", True)),
+    ("EKF 兩段式 ADS", lambda p: EKF(p, "twophase", "off", True)),
+    ("EKF 兩段式 風", lambda p: EKF(p, "twophase", "inflate", False)),
+    ("EKF 兩段式 純重量", lambda p: EKF(p, "twophase", "off", False)),
+    ("EKF 指數 純重量", lambda p: EKF(p, "exp", "off", False)),
+    ("擬合 兩段式+先驗", lambda p: CurveFit(p, "twophase", True)),
+    ("擬合 兩段式 無先驗", lambda p: CurveFit(p, "twophase", False)),
+    ("歷史平均", HistoryMean),
+]
+
+
+def fan_onset(m):
+    """最後一次「連續 3 分鐘以上有風」開始的時間（小時），沒有就回 None。"""
+    windy = (m["wind"] > evaluate.WIND_ON).to_numpy()
+    t = m["t_h"].to_numpy()
+    onset = None
+    for k in range(10, len(t) - 2):
+        if windy[k] and windy[k + 1] and windy[k + 2] and not windy[k - 1]:
+            onset = t[k]
+    return onset
+
+
+setup_font()
+data = evaluate.all_sessions()
+rows = []
+tests = evaluate.test_indices(data, "H")
+ads_fired = {}
+print(f"情境 H（有紀錄）：{', '.join(data[i][0]['id'] for i in tests)}")
+print(f"{'方法':26} {'ETA MAE':>8} {'排除S4':>7} {'S1–S5':>7} {'S6–S10':>7} {'進度MAE':>8}   S4 開風扇後 +15/+30/+60 分（實際 {data[3][2]['t_dry']:.2f}h）")
+for idx, (name, make) in enumerate(METHODS):
+    res = evaluate.replay(make, data, "H")
+    if idx == 0:
+        ads_fired = {r["sess"]["id"]: r["est"].ads_t for r in res}
+    fan = []
+    for r in res:
+        on = fan_onset(r["m"]) if r["sess"].get("fan") else None
+        if on is not None:
+            log = r["log"]
+            for dt in (0.25, 0.5, 1.0):
+                k = min(np.searchsorted(log[:, 0], on + dt), len(log) - 1)
+                fan.append(log[k, 1])
+    per = [evaluate.session_metrics(r) for r in res]
+    sm = evaluate.summarize(per)
+    rows += [dict(method=name, **p) for p in per]
+    print(f"{name:26} {sm['eta_mae']:8.2f} {sm['eta_mae_nofan']:7.2f} {sm['eta_mae_old']:7.2f} {sm['eta_mae_new']:7.2f} {sm['progress_mae']:8.3f}   "
+          + " ".join(f"{v:5.2f}" for v in fan))
+
+# 每場 ETA MAE（方法 × 場次），場次少，看每場比看平均可靠
+table = pd.DataFrame(rows)
+wide = table.pivot(index="method", columns="id", values="eta_mae").reindex([m[0] for m in METHODS])[[data[i][0]["id"] for i in tests]]
+print("\n每場 ETA MAE（小時；實際乾燥時間 20%~90% 期間）")
+print(wide.round(2).to_string())
+print("\nEKF 兩段式 風+ADS 的 ADS 觀測觸發時間（掛上後小時數 / 實際乾燥時間）")
+for s, m, tr in (data[i] for i in tests):
+    t = ads_fired[s["id"]]
+    when = "未觸發" if t is None else f"{t:5.2f}h（進度真值 {np.interp(t, m['t_h'], tr['progress']):.2f}）"
+    print(f"  {s['id']:10} {when} / {tr['t_dry']:.2f}h")
+CSV_DIR.mkdir(parents=True, exist_ok=True)
+table.to_csv(CSV_DIR / "compare_methods_sessions.csv", index=False)
+print(CSV_DIR / "compare_methods_sessions.csv")
