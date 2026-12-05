@@ -6,6 +6,7 @@
 方法：
     歷史平均、EKF（兩段式＋風＋ADS，B1 用的版本）、EKF-純重量（兩段式，不用風、ADS）、
     隨機森林大小網格 n_estimators ∈ {30, 100, 300} × max_depth ∈ {6, 10, 無}（其餘同 ml.make_model）、
+    RF-30/d6 −溫濕度（拿掉 temp、humi、vpd、vpd_x_rate，正式環境不用接空氣盒子）、
     XGBoost、LightGBM、Ridge（ml.make_model 的設定）。
 運算量（全部單執行緒，n_jobs=1，在本機量）：
     train_s      ：一折的訓練時間（秒，中位數）。EKF／歷史平均不用訓練 = 0
@@ -41,6 +42,8 @@ from clothes_predict.evaluate import SCENARIO_NAMES, SCENARIOS, paired_vs, sessi
 
 RF_GRID = [(n, d) for n in (30, 100, 300) for d in (6, 10, None)]
 RF_REF = "RF-300/d∞"          # = B1 的隨機森林
+NO_CLIMATE = "RF-30/d6 −溫濕度"  # 正式環境候選：不接空氣盒子（B5 溫濕度重要度 ≈ 0）
+FEATS_NO_CLIMATE = [c for c in ml.FEATURES if c not in ml.GROUPS["溫濕度"]]
 LATENCY_ROWS = 10             # 每場抽幾筆量單筆預測延遲
 LATENCY_REPEAT = 5
 
@@ -92,7 +95,13 @@ ESTIMATORS = [
 # ---------------------------------------------------------------------------
 # 特徵式模型
 # ---------------------------------------------------------------------------
+def feats_of(name):
+    return FEATS_NO_CLIMATE if name == NO_CLIMATE else ml.FEATURES
+
+
 def make_ml(name):
+    if name == NO_CLIMATE:
+        name = "RF-30/d6"
     from sklearn.ensemble import RandomForestRegressor
     from sklearn.impute import SimpleImputer
     from sklearn.pipeline import make_pipeline
@@ -158,12 +167,12 @@ def single_row_ms(model, X):
 def run_ml(name, data, folds, feat_ms):
     per = []
     for f in folds:
-        X, y, g = train_xy(data, f)
+        X, y, g = train_xy(data, f, feats_of(name))
         model = make_ml(name)
         t0 = time.perf_counter()
         fit_weighted(model, X, y, g)
         train_s = time.perf_counter() - t0
-        Xt, ks = ml.test_rows(data, f)
+        Xt, ks = ml.test_rows(data, f, feats_of(name))
         r = ml.result_from_pred(data, f, ks, model.predict(Xt))
         one = single_row_ms(model, Xt)
         sid = data[f["test"]][0]["id"]
@@ -183,7 +192,7 @@ def main():
     print(f"主機：{platform.machine()} {platform.processor() or ''}，Python {platform.python_version()}，全部單執行緒")
     print("整場特徵計算（ms）：" + "、".join(f"{k.split('_')[0]} {v:.1f}" for k, v in feat_ms.items()))
 
-    methods = [n for n, _ in ESTIMATORS] + [rf_name(n, d) for n, d in RF_GRID] + ["XGBoost", "LightGBM", "Ridge"]
+    methods = [n for n, _ in ESTIMATORS] + [rf_name(n, d) for n, d in RF_GRID] + [NO_CLIMATE, "XGBoost", "LightGBM", "Ridge"]
     rows, per_rows = [], []
     for sc in SCENARIOS:
         tests = evaluate.test_indices(data, sc)
