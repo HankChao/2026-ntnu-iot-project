@@ -8,6 +8,8 @@ import {
 import { resetDemoData } from '../clothes/demo';
 import { addDivider, deleteDivider, parseDivider } from '../clothes/resistance';
 import { addScale, deleteScale, parseScale } from '../clothes/weight';
+import { clearDryWeight, parseDryWeight, setDryWeight } from '../clothes/dryWeight';
+import { predictionHistory, predictorStatus } from '../clothes/livePrediction';
 import { clothesAirboxId } from '../clothes/store';
 
 export const dryingRoute = new Hono();
@@ -82,11 +84,27 @@ dryingRoute.patch('/garments/:id', (c) => handle(c, '資料庫無法寫入，衣
   return c.json({ success: true, garment: await updateGarment(c.req.param('id'), patch) });
 }));
 
+// Dry weight (with the clip), which lets the predictor use the EKF for a new garment.
+// { source: 'clip', clip_id } reads the clip now; { source: 'manual', clip_id, grams } adds the clip's weight.
+dryingRoute.post('/garments/:id/dry-weight', (c) => handle(c, '資料庫無法寫入，乾重沒有儲存', async () => {
+  const body = parseDryWeight(await jsonBody(c));
+  return c.json({ success: true, garment: await setDryWeight(c.req.param('id'), body, new Date()) });
+}));
+
+dryingRoute.delete('/garments/:id/dry-weight', (c) => handle(c, '資料庫無法寫入，乾重沒有清除', async () => {
+  await clearDryWeight(c.req.param('id'));
+  return c.json({ success: true });
+}));
+
 // Only garments without any session can be removed (409 otherwise).
 dryingRoute.delete('/garments/:id', (c) => handle(c, '資料庫無法寫入，衣物沒有刪除', async () => {
   await deleteGarment(c.req.param('id'));
   return c.json({ success: true });
 }));
+
+// ===== Live prediction (written by the predictor service) =====
+dryingRoute.get('/prediction/status', (c) => handle(c, '資料庫無法讀取，預測服務狀態暫時不可用', async () =>
+  c.json({ success: true, status: await predictorStatus() })));
 
 // ===== Sessions =====
 dryingRoute.get('/sessions/active', (c) => handle(c, '資料庫無法讀取，晾衣中清單暫時不可用', async () =>
@@ -127,6 +145,12 @@ dryingRoute.get('/sessions', (c) => handle(c, '資料庫無法讀取，晾衣紀
 // One session, drying or ended. Registered after /sessions/active so that path keeps its meaning.
 dryingRoute.get('/sessions/:id', (c) => handle(c, '資料庫無法讀取，晾衣紀錄暫時不可用', async () =>
   c.json({ success: true, session: await getSession(c.req.param('id')) })));
+
+// Every prediction the predictor wrote for this session (shown and shadow), and the newest curve.
+dryingRoute.get('/sessions/:id/prediction', (c) => handle(c, '資料庫無法讀取，預測紀錄暫時不可用', async () => {
+  const session = await getSession(c.req.param('id'));
+  return c.json({ success: true, live: session.live, started_at: session.started_at, ...(await predictionHistory(session.id)) });
+}));
 
 // Ended records only: move to another garment and/or correct the times.
 dryingRoute.patch('/sessions/:id', (c) => handle(c, '資料庫無法寫入，晾衣紀錄沒有更新', async () => {

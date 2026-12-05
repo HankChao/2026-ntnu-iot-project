@@ -6,9 +6,12 @@ type Def = { default: unknown; valid: (value: unknown) => boolean };
 export const SETTING_DEFS = {
   // Matches the front end's original default: demo data shown until turned off.
   demo_data: { default: true, valid: (value: unknown) => typeof value === 'boolean' },
+  // Live predictions from the predictor service (livePrediction.ts). Off: every session shows the
+  // starting estimate (predicted_min), whether or not the predictor is running.
+  prediction_enabled: { default: true, valid: (value: unknown) => typeof value === 'boolean' },
 } satisfies Record<string, Def>;
 export type SettingKey = keyof typeof SETTING_DEFS;
-export type Settings = { demo_data: boolean };
+export type Settings = { demo_data: boolean; prediction_enabled: boolean };
 
 const settingsState = { schemaReady: false };
 

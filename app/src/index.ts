@@ -25,6 +25,7 @@ import { ensureFirmwareSchema } from './clothes/firmware';
 import { ensureResistanceSchema } from './clothes/resistance';
 import { ensureWeightSchema } from './clothes/weight';
 import { ensureSettingsSchema } from './settings/store';
+import { ensurePredictionSchema } from './clothes/livePrediction';
 import { ensureWeatherSchema } from './weather/store';
 import { startWeatherPoller } from './weather/poller';
 
@@ -86,6 +87,8 @@ async function bootstrap() {
   await ensureResistanceSchema();
   await ensureWeightSchema();
   await ensureSettingsSchema();
+  // Tables the predictor service writes (live predictions, labels, models) and the dry-weight columns.
+  await ensurePredictionSchema();
   // Outdoor observations from CWA (weather_obs), stored for training next to the clip readings.
   await ensureWeatherSchema();
 
