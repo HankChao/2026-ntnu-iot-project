@@ -65,4 +65,4 @@ R ∥ R_in = R × R_in ÷ (R + R_in)
 
 1. 後端和前端兩個檔案一起改，`app/tests/weight.test.ts`、`app/tests/resistance.test.ts` 跟著更新。
 2. 表格欄位有變的話，`ensure*Schema()` 和 `db/migrations/` 都要改。
-3. 更新這份文件和 `CLAUDE.md`。
+3. 更新這份文件和 `AGENTS.md`。

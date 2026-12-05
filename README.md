@@ -1,6 +1,6 @@
 # 2026 NTNU IoT：智慧衣夾
 
-以 [soraimahiro/MAPS-server](https://github.com/soraimahiro/MAPS-server) 為基礎，加入單一智慧衣夾的原始資料收集與顯示。原本的 MAPS 空氣盒子功能保留在同一個系統裡，上游說明見 [docs/MAPS-UPSTREAM.md](docs/MAPS-UPSTREAM.md)。
+以 [soraimahiro/MAPS-server](https://github.com/soraimahiro/MAPS-server) 為基礎，加入智慧衣夾的原始資料收集、晾衣紀錄與戶外氣象顯示，原本的 MAPS 空氣盒子功能也保留在同一個系統裡。
 
 目前只做：**ESP32 → MQTT → server 加收到時間 → PostgreSQL → 網頁數值與曲線**。
 不需要先設定乾布基準、歸零或校正；目前不換算重量、電阻、電容，也不預測乾燥時間。
@@ -270,7 +270,7 @@ Topic：`clothes/<id>/raw`，`<id>` 是衣夾自己的編號（ESP32 的 MAC，�
 | `firmware/esp32-s3/` | 感測器與 MQTT 韌體 |
 | `scripts/` | `setup.sh`／`setup.ps1`：建立 `.env`、MQTT 帳密、TLS |
 | `tools/` | 整合測試與 MQTT／設定頁驗證工具，見 [tools/README.md](tools/README.md) |
-| `docs/` | [MQTT 設定](docs/MQTT.md)、[感測值換算公式](docs/SENSOR-FORMULAS.md)、[上游說明](docs/MAPS-UPSTREAM.md) |
+| `docs/` | [MQTT 設定](docs/MQTT.md)、[感測值換算公式](docs/SENSOR-FORMULAS.md)、[天氣代碼對照](docs/WEATHER-CODES.md)、[架構重構計畫](docs/REFACTOR-PLAN.md) |
 | `docker-compose.yml` | 正式模式 |
 | `docker-compose.dev.yml` | 開發模式疊加檔 |
 | `Makefile` | 常用指令 |
