@@ -250,7 +250,100 @@ make up-predict                 # 啟動
 docker compose stop predictor   # 停用
 ```
 
-沒有預測服務時，網站用起始估計（這件衣物過去的平均乾燥時間，第一次晾用材質預設值），其他功能照常。設定頁的「即時預測」可以不停服務就關掉。新衣物到衣物詳細頁「量乾重」，預測會更準。架構、資料表、重新訓練和怎麼換方法見 [docs/PREDICTION.md](docs/PREDICTION.md)。
+沒有預測服務時，網站用起始估計（這件衣物過去的平均乾燥時間，第一次晾用材質預設值），其他功能照常。設定頁的「即時預測」可以不停服務就關掉。新衣物到衣物詳細頁「量乾重」，預測會更準。
+
+**重新訓練預設只有手動**：第一次啟動（還沒有模型）會訓練一次；之後要在設定頁「乾燥預測」按「立即重新訓練」，或自己開啟「每天固定訓練」、「有新紀錄後」訓練。
+
+#### 怎麼通訊
+
+predictor 和 app **不直接呼叫對方**，沒有 HTTP 或 MQTT，兩邊只透過 PostgreSQL 交換資料：
+
+| 誰 → 誰 | 方式 | 內容 |
+| --- | --- | --- |
+| ESP32 → app | MQTT（Mosquitto，主題 `clothes/<MAC>/raw`，QoS 1） | 每 10 秒一筆原始讀值，app 存進 `clothes_raw` |
+| predictor → PostgreSQL | psycopg 直接連線（`DATABASE_URL`），每 60 秒一輪 | **讀**：`drying_sessions`、`garments`、`clothes_raw`、衣夾校正（`clip_scales`、`clip_dividers`）、`app_settings`、`predictor_requests`；**寫**：`session_predictions`、`session_labels`、`predict_models`、`predictor_status`、`predictor_requests` 的結果欄位 |
+| app → PostgreSQL | Bun.sql | 建立所有資料表；讀最新預測，加到 API 回傳的 `live` 欄位；手動訓練時新增 `predictor_requests` |
+| 網頁 → app | HTTPS REST（`/api/v1/...`，登入 cookie） | 總覽每 30 秒 `GET /clothes/sessions/active`；設定頁每 30 秒（等待手動訓練時每 10 秒）`GET /clothes/prediction/status` |
+
+這樣設計的好處：predictor 停掉、當掉或還沒部署時，app 完全不受影響，只是讀到的預測變舊（超過 5 分鐘就退回起始估計）。設定和手動訓練也是寫進資料表，predictor 下一輪開頭讀到才生效，所以最多延遲約 1 分鐘。
+
+#### 每分鐘的預測流程
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant ESP as ESP32 衣夾
+    participant MQ as Mosquitto
+    participant App as app（Bun）
+    participant DB as PostgreSQL
+    participant P as predictor（Python）
+    participant Web as 網頁
+
+    loop 每 10 秒
+        ESP->>MQ: publish clothes/{MAC}/raw
+        MQ->>App: 訂閱收到
+        App->>DB: INSERT clothes_raw
+    end
+
+    loop 每 60 秒一輪
+        P->>DB: 讀 app_settings（即時預測開關、自動訓練設定）
+        P->>DB: 讀已結束、還沒標註的 dry 紀錄
+        P->>DB: INSERT session_labels（有效／無效）
+        P->>DB: 讀 predictor_requests（手動訓練）
+        opt 有手動訓練要求，或沒有模型，或自動訓練時間到（預設關閉）
+            P->>P: 訓練隨機森林、交叉驗證
+            P->>DB: INSERT predict_models（較好才設成 active）
+        end
+        opt 即時預測開啟
+            P->>DB: 讀晾衣中的紀錄、原始讀值、衣夾校正
+            P->>P: 依 chain 選方法（EKF → 隨機森林）
+            P->>DB: INSERT session_predictions
+        end
+        P->>DB: UPSERT predictor_status（心跳、模型、排程、錯誤）
+    end
+
+    loop 每 30 秒
+        Web->>App: GET /api/v1/clothes/sessions/active
+        App->>DB: 讀晾衣中的紀錄＋各自最新的預測
+        alt 預測 5 分鐘內、開關開啟、不是示範資料
+            App-->>Web: live = EKF／隨機森林的預測
+        else
+            App-->>Web: live = 起始估計（baseline）
+        end
+    end
+```
+
+#### 設定與手動重新訓練
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 使用者
+    participant Web as 網頁（設定頁）
+    participant App as app（Bun）
+    participant DB as PostgreSQL
+    participant P as predictor（Python）
+
+    U->>Web: 改「每天固定訓練」或「有新紀錄後」
+    Web->>App: PATCH /api/v1/settings
+    App->>DB: UPSERT app_settings
+    Note over P: 下一輪開頭讀到新設定，重算排程
+
+    U->>Web: 按「立即重新訓練」
+    Web->>App: POST /api/v1/clothes/prediction/retrain
+    App->>DB: INSERT predictor_requests（已有等待中的就沿用）
+    App-->>Web: 201 新增／200 沿用
+    P->>DB: 下一輪讀到等待中的要求，填 started_at
+    P->>P: 訓練一次（多筆要求共用這次結果）
+    P->>DB: 填 done_at、result（模型版本、驗證誤差或錯誤）
+    loop 等待中每 10 秒
+        Web->>App: GET /api/v1/clothes/prediction/status
+        App->>DB: 讀 predictor_status、predict_models、最近 5 筆 predictor_requests
+        App-->>Web: 狀態、排程、最近錯誤、訓練結果
+    end
+```
+
+架構、資料表、標註規則和怎麼換方法見 [docs/PREDICTION.md](docs/PREDICTION.md)。
 
 ### 戶外觀測（中央氣象署）
 
