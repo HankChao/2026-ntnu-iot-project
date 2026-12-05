@@ -51,11 +51,15 @@
                 <p v-if="!library.length" class="muted">{{ sameKind.length ? '找不到符合的衣物' : '還沒有衣物，請先新增一件' }}</p>
               </div>
               <button type="button" class="ui-btn ui-btn--lg ui-btn--dashed" @click="creating = true">＋ 新增一件衣物</button>
+              <div v-if="mode" class="mode" :class="`mode--${mode}`" role="status">
+                <span class="mode-badge">{{ MODE_TEXT[mode].badge }}</span>
+                <span class="mode-text">{{ MODE_TEXT[mode].detail }}<template v-if="mode === 'estimate'">。<router-link :to="`/garments/${garmentId}`">先量乾重</router-link></template></span>
+              </div>
             </template>
             <template v-else>
               <GarmentForm v-model="draft" id-prefix="new-garment" placeholder="例如：白色班服" />
               <p v-if="draftTaken" class="ui-note ui-note--error" role="alert">已經有名為「{{ draft.name.trim() }}」的衣物，請換一個名稱，或改選晾過的衣物。</p>
-              <p class="ui-note ui-note--info">第一次晾的衣物還不知道乾燥時間，會先用材質估算，預測可能較不準；收衣後會自動記住。</p>
+              <p class="ui-note ui-note--info">第一次晾的衣物還不知道乾燥時間，會先用材質估算，晾衣時再由模型估算，預測可能較不準；收衣後會自動記住。<template v-if="!clip?.demo">想要更準，可以建立後到衣物詳細頁量乾重。</template></p>
               <button type="button" class="ui-btn ui-btn--ghost start" @click="creating = false">← 改選晾過的衣物</button>
             </template>
             <div v-if="clip?.demo" class="demo-dry">
@@ -74,13 +78,16 @@
             <dl class="summary">
               <div><dt>衣夾</dt><dd>{{ clip?.name }}</dd></div>
               <div><dt>衣物</dt><dd>{{ chosen?.name }}</dd></div>
-              <div><dt>預計乾燥</dt><dd>約 {{ minutesText(predicted) }}</dd></div>
+              <div><dt>{{ clip?.demo ? '預計乾燥' : '起始估計' }}</dt><dd>約 {{ minutesText(predicted) }}</dd></div>
               <template v-if="clip?.demo">
                 <div><dt>乾燥程度 <DemoTag /></dt><dd>{{ dryness }}%（剩餘水分 {{ 100 - dryness }}%）</dd></div>
                 <div><dt>已晾時間 <DemoTag /></dt><dd>{{ demoElapsed ? `約 ${minutesText(demoElapsed)}` : '剛晾上去' }}</dd></div>
                 <div><dt>預計還要</dt><dd>約 {{ minutesText(Math.max(0, predicted - demoElapsed)) }}</dd></div>
               </template>
             </dl>
+            <p v-if="!clip?.demo" class="muted small">{{ settings.prediction_enabled
+              ? '起始估計是依這件衣物過去的乾燥時間（沒有紀錄時用材質）。開始後約 10 分鐘，會改用感測資料即時更新預計乾燥時間。'
+              : '即時預測已在設定關閉，整次晾衣都用這個起始估計。' }}</p>
             <div class="ui-field">
               <label for="start-airbox">室內環境來自</label>
               <AirboxSelect id="start-airbox" />
@@ -96,7 +103,7 @@
         </div>
       </div>
       <p v-if="mock.demoEnabled.value" class="demo-note">衣物與晾衣紀錄存在伺服器。標了「示範」的衣夾與衣物是示範資料，只能互相搭配；衣夾-01 是實際的衣夾，只能選實際的衣物。可在設定關閉示範資料。</p>
-      <p v-else class="demo-note">衣物與晾衣紀錄存在伺服器。預計乾燥時間依這件衣物過去的乾燥時間估算，第一次晾的衣物用材質預設值。</p>
+      <p v-else class="demo-note">衣物與晾衣紀錄存在伺服器。起始估計依這件衣物過去的乾燥時間，第一次晾的衣物用材質預設值；開始後由預測服務依重量即時更新。</p>
     </div>
   </section>
 </template>
@@ -113,12 +120,15 @@ import AirboxSelect from '../components/clothes/AirboxSelect.vue';
 import { useClothesLive } from '../composables/useClothesData';
 import { useClothesMock, type GarmentDraft } from '../composables/useClothesMock';
 import { agoText, minutesText } from '../utils/format';
+import { MODE_TEXT, garmentMode } from '../composables/usePrediction';
+import { useSettings } from '../composables/useSettings';
 import { randomSeed, tauForDryness } from '../utils/demoSensor';
 
 const router = useRouter();
 const { palette } = useTheme();
 useClothesLive();
 const mock = useClothesMock();
+const { settings } = useSettings();
 
 const LABELS = ['選衣夾', '選衣物', '確認'];
 const step = ref(1);
@@ -158,6 +168,11 @@ const chosen = computed(() => {
   if (creating.value) return { ...draft.value, name: draft.value.name.trim() || '新衣物' };
   const g = garmentId.value ? mock.garmentById(garmentId.value) : undefined;
   return g ?? null;
+});
+// How the predictor will treat the chosen garment (real clips only; demo clips use demo curves).
+const mode = computed(() => {
+  if (clip.value?.demo || creating.value || !garmentId.value || !settings.prediction_enabled) return null;
+  return garmentMode(mock.garmentById(garmentId.value));
 });
 const predicted = computed(() => chosen.value ? mock.predictMinutes({ ...chosen.value, id: creating.value ? undefined : garmentId.value ?? undefined }) : 0);
 const caption = computed(() => {
@@ -227,6 +242,11 @@ async function start() {
 .demo-dry-head b { font-size: 1.5rem; }
 .demo-dry input { width: 100%; accent-color: var(--ac); }
 .small { font-size: 0.875rem; }
+.mode { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; background: var(--sf); border: 1px solid var(--bd); }
+.mode-badge { flex: 0 0 auto; padding: 2px 10px; border-radius: 999px; font-size: 0.875rem; font-weight: 700; color: var(--ac); border: 1px solid var(--ac); }
+.mode--estimate .mode-badge { color: var(--tx2); border-color: var(--bd2); }
+.mode-text { font-size: 0.9375rem; color: var(--tx2); }
+.mode-text a { color: var(--ac); }
 .summary dt { display: inline-flex; align-items: center; gap: 6px; }
 .summary { display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 12px; background: var(--sf); }
 .summary div { display: flex; justify-content: space-between; gap: 12px; }

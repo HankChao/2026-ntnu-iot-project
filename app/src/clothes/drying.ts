@@ -12,6 +12,7 @@
 import { dbClient } from '../db/client';
 import { CLIP_STALE_MS, LEGACY_TOPIC, clipTopic, isUuid } from './store';
 import { MATERIALS, STYLES, type Material, predictMinutes, swappedPrediction } from './prediction';
+import { type Live, attachLive } from './livePrediction';
 
 export const METHODS = ['hx711_raw', 'ads1115_raw', 'touch_raw'] as const;
 export type Method = typeof METHODS[number];
@@ -176,6 +177,9 @@ async function ensureRealClip(sql: any) {
   if (!real.length) await sql`INSERT INTO clips (name) VALUES (${REAL_CLIP_NAME})`;
 }
 
+// DOUBLE PRECISION columns may come back as strings.
+export const num = (value: unknown): number | null => (value == null ? null : Number(value));
+
 function database() {
   if (!dbClient.isConnected() || !dryingState.schemaReady) throw new Error('Drying database unavailable');
   return dbClient.sql;
@@ -246,11 +250,11 @@ export function parseNewGarment(body: unknown): { draft: GarmentDraft; isDemo: b
   return { draft: parseGarment(rest) as GarmentDraft, isDemo };
 }
 
-export interface ClipPatch { name?: string; airbox_id?: string | null; predict_method?: Method }
+export interface ClipPatch { name?: string; airbox_id?: string | null; predict_method?: Method; clip_weight_g?: number | null }
 const AIRBOX_ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 export function parseClipPatch(body: unknown): ClipPatch {
   if (!isObject(body)) throw new HttpError(400, '內容必須是 JSON 物件');
-  checkKeys(body, ['name', 'airbox_id', 'predict_method']);
+  checkKeys(body, ['name', 'airbox_id', 'predict_method', 'clip_weight_g']);
   const out: ClipPatch = {};
   if (body.name !== undefined) {
     if (!validName(body.name)) throw new HttpError(400, '欄位 name 格式錯誤');
@@ -265,6 +269,14 @@ export function parseClipPatch(body: unknown): ClipPatch {
   if (body.predict_method !== undefined) {
     if (!(METHODS as readonly unknown[]).includes(body.predict_method)) throw new HttpError(400, '欄位 predict_method 格式錯誤');
     out.predict_method = body.predict_method as Method;
+  }
+  // Weight of the clip itself, added to a typed-in dry weight (dryWeight.ts). null clears it.
+  if (body.clip_weight_g !== undefined) {
+    const w = body.clip_weight_g;
+    if (w !== null && !(typeof w === 'number' && Number.isFinite(w) && w >= 0 && w < 1000)) {
+      throw new HttpError(400, '欄位 clip_weight_g 必須是 0～1000 公克，或 null');
+    }
+    out.clip_weight_g = w as number | null;
   }
   if (!Object.keys(out).length) throw new HttpError(400, '沒有要更新的欄位');
   return out;
@@ -352,6 +364,8 @@ type SessionRow = {
 function sessionOut(row: SessionRow) {
   const started = new Date(row.started_at);
   return {
+    // Live prediction (livePrediction.ts): filled in for active sessions, null for records.
+    live: null as Live | null,
     id: row.id, clip_id: row.clip_id, garment_id: row.garment_id, started_at: started,
     predicted_min: row.predicted_min, dry_at: new Date(started.getTime() + row.predicted_min * MIN),
     ended_at: row.ended_at, outcome: row.outcome, actual_min: row.actual_min, is_demo: row.is_demo, demo_seed: row.demo_seed ?? null,
@@ -372,7 +386,7 @@ async function selectSessions(sql: any, where: 'active' | 'id', id?: string, inc
         g.name AS g_name, g.style AS g_style, g.color AS g_color, g.material AS g_material
       FROM drying_sessions s JOIN garments g ON g.id = s.garment_id
       WHERE s.id = ${id}::uuid`;
-  return rows.map(sessionOut);
+  return attachLive(sql, rows.map(sessionOut));
 }
 
 async function predictFor(sql: any, garmentId: string, material: Material) {
@@ -385,7 +399,7 @@ async function predictFor(sql: any, garmentId: string, material: Material) {
 export async function listClips(includeDemo = false) {
   const sql = database();
   const clips = await sql`
-    SELECT c.id, c.name, c.device_id, c.airbox_id, c.predict_method, c.is_demo, c.created_at, c.updated_at,
+    SELECT c.id, c.name, c.device_id, c.airbox_id, c.predict_method, c.clip_weight_g, c.is_demo, c.created_at, c.updated_at,
       (SELECT r.id FROM clothes_raw r WHERE r.clip_id = c.id ORDER BY r.timestamp DESC, r.id DESC LIMIT 1) AS last_id
     FROM clips c WHERE ${includeDemo} OR NOT c.is_demo ORDER BY c.is_demo, lower(c.name)`;
   const firstReal = clips.find((clip: any) => !clip.is_demo && !clip.device_id)?.id;
@@ -406,6 +420,7 @@ export async function listClips(includeDemo = false) {
     const lastReading = last?.timestamp ?? null;
     return {
       ...rest,
+      clip_weight_g: num(clip.clip_weight_g),
       dividers: dividers.filter((d: any) => d.clip_id === clip.id)
         .map((d: any) => ({ id: d.id, since: d.since, divider_ohm: d.divider_ohm, open_count: d.open_count })),
       scales: scales.filter((s: any) => s.clip_id === clip.id)
@@ -425,7 +440,7 @@ export async function updateClip(id: string, patch: ClipPatch) {
   const sql = database();
   try {
     return await sql.begin(async (tx: any) => {
-      const rows = await tx`SELECT name, airbox_id, predict_method, is_demo FROM clips WHERE id = ${id}::uuid FOR UPDATE`;
+      const rows = await tx`SELECT name, airbox_id, predict_method, clip_weight_g, is_demo FROM clips WHERE id = ${id}::uuid FOR UPDATE`;
       if (!rows.length) throw new HttpError(404, '找不到這支衣夾');
       if (patch.airbox_id) {
         const box = await tx`SELECT 1 FROM devices WHERE device_id = ${patch.airbox_id}`;
@@ -434,9 +449,10 @@ export async function updateClip(id: string, patch: ClipPatch) {
       if (patch.name !== undefined) await assertNameFree(tx, 'clips', patch.name, rows[0].is_demo, id);
       const next = { ...rows[0], ...patch };
       const updated = await tx`
-        UPDATE clips SET name = ${next.name}, airbox_id = ${next.airbox_id}, predict_method = ${next.predict_method}, updated_at = now()
+        UPDATE clips SET name = ${next.name}, airbox_id = ${next.airbox_id}, predict_method = ${next.predict_method},
+          clip_weight_g = ${next.clip_weight_g}, updated_at = now()
         WHERE id = ${id}::uuid
-        RETURNING id, name, device_id, airbox_id, predict_method, is_demo, created_at, updated_at`;
+        RETURNING id, name, device_id, airbox_id, predict_method, clip_weight_g, is_demo, created_at, updated_at`;
       return updated[0];
     });
   } catch (error) {
@@ -460,12 +476,17 @@ export async function deleteClip(id: string) {
 
 // ===== Garments =====
 export async function listGarments(includeDemo = false) {
-  return database()`
+  const rows = await database()`
     SELECT g.id, g.name, g.style, g.color, g.material, g.is_demo, g.created_at, g.updated_at,
+      g.dry_weight_g, g.dry_weight_source, g.dry_weight_at,
       (SELECT count(*)::int FROM drying_sessions s WHERE s.garment_id = g.id AND s.outcome = 'dry') AS dry_count,
+      -- Records the predictor could label (a dry plateau was measured): with one, the EKF can be used.
+      (SELECT count(*)::int FROM drying_sessions s JOIN session_labels l ON l.session_id = s.id
+        WHERE s.garment_id = g.id AND l.valid) AS valid_records,
       (SELECT count(*)::int FROM drying_sessions s WHERE s.garment_id = g.id) AS session_count,
       EXISTS (SELECT 1 FROM drying_sessions s WHERE s.garment_id = g.id AND s.ended_at IS NULL) AS busy
     FROM garments g WHERE ${includeDemo} OR NOT g.is_demo ORDER BY g.is_demo, g.created_at, g.id`;
+  return rows.map((row: any) => ({ ...row, dry_weight_g: num(row.dry_weight_g) }));
 }
 
 async function insertGarment(tx: any, draft: GarmentDraft, isDemo: boolean) {
@@ -480,7 +501,7 @@ async function insertGarment(tx: any, draft: GarmentDraft, isDemo: boolean) {
 export async function createGarment(draft: GarmentDraft, isDemo = false) {
   try {
     const garment = await database().begin((tx: any) => insertGarment(tx, draft, isDemo));
-    return { ...garment, dry_count: 0, session_count: 0, busy: false };
+    return { ...garment, dry_weight_g: null, dry_weight_source: null, dry_weight_at: null, dry_count: 0, valid_records: 0, session_count: 0, busy: false };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     mapConstraint(error, `已經有名為「${draft.name}」的衣物`);
@@ -499,7 +520,7 @@ export async function updateGarment(id: string, patch: Partial<GarmentDraft>) {
       const updated = await tx`
         UPDATE garments SET name = ${next.name}, style = ${next.style}, color = ${next.color}, material = ${next.material}, updated_at = now()
         WHERE id = ${id}::uuid
-        RETURNING id, name, style, color, material, is_demo, created_at, updated_at`;
+        RETURNING id, name, style, color, material, is_demo, created_at, updated_at, dry_weight_g, dry_weight_source, dry_weight_at`;
       return updated[0];
     });
   } catch (error) {
@@ -648,6 +669,8 @@ export async function updateRecord(id: string, patch: RecordPatch, now: Date) {
         checkRecordTimes(start, end, now);
         const actual = row.outcome === 'dry' ? Math.round((end.getTime() - start.getTime()) / MIN) : null;
         await tx`UPDATE drying_sessions SET started_at = ${start}, ended_at = ${end}, actual_min = ${actual} WHERE id = ${id}::uuid`;
+        // Other times mean other readings: the predictor labels the record again.
+        await tx`DELETE FROM session_labels WHERE session_id = ${id}::uuid`;
       }
     });
   } catch (error) {

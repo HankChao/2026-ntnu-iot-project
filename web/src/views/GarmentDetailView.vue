@@ -45,6 +45,8 @@
         </div>
       </form>
 
+      <DryWeightPanel v-if="!garment.demo" :garment="garment" class="dw-panel" />
+
       <section class="panel records-panel">
         <h2>晾衣紀錄</h2>
         <div class="ui-table-wrap">
@@ -67,7 +69,8 @@
     </div>
 
     <p class="demo-note">
-      改名稱、樣式、顏色或材質，這件衣物所有紀錄裡的衣物設定都會跟著改；每次的實際乾燥時間不變。預測是這件衣物過去「已乾」紀錄的平均，沒有紀錄時用材質預設值。
+      改名稱、樣式、顏色或材質，這件衣物所有紀錄裡的衣物設定都會跟著改；每次的實際乾燥時間不變。表格的「預測」是開始時的起始估計：這件衣物過去「已乾」紀錄的平均，沒有紀錄時用材質預設值。
+      <template v-if="!garment.demo">晾衣時預測服務會依重量即時更新；有可用的紀錄或量過乾重的衣物用 EKF（精準），否則用模型估算。「已乾」收衣、最後有掛著走平的紀錄才算可用的紀錄。</template>
       <template v-if="garment.demo">這是示範衣物（存在伺服器，以 is_demo 標記），不列入統計頁的數字。</template>
     </p>
   </div>
@@ -79,6 +82,7 @@ import { useRoute, useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import GarmentFigure from '../components/clothes/GarmentFigure.vue';
 import GarmentForm from '../components/clothes/GarmentForm.vue';
+import DryWeightPanel from '../components/clothes/DryWeightPanel.vue';
 import { SHAPES, colorName } from '../constants/garments';
 import { useClothesMock, type GarmentDraft } from '../composables/useClothesMock';
 import { clock, monthDay, shortDuration } from '../utils/format';
@@ -172,6 +176,7 @@ const open = (id: string) => { void router.push(`/sessions/${id}`); };
 .layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
 .style-panel { flex: 1 1 460px; min-width: 0; }
 .records-panel { flex: 999 1 520px; min-width: 0; }
+.dw-panel { flex: 1 1 360px; min-width: 0; }
 .style-body { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
 .figure { flex: 0 0 180px; max-width: 180px; }
 .form { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }

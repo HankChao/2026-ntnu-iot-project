@@ -13,7 +13,7 @@
           <span class="status" :class="`status--${status.tone}`"><i></i>{{ status.label }}</span>
           <span v-if="device.live" class="conn muted">{{ connectionText }}</span>
         </div>
-        <div role="group" aria-label="預測使用的感測法" class="method">
+        <div v-if="device.demo" role="group" aria-label="預測使用的感測法" class="method">
           <span class="muted">預測使用</span>
           <div class="ui-seg">
             <button v-for="s in SENSORS" :key="s.key" type="button" :aria-pressed="method === s.key" @click="pickMethod(s.key)">{{ s.method }}</button>
@@ -64,7 +64,7 @@
 
           <template v-else>
             <RawCharts :records="shown.records" :air-records="shown.air" :range="range" :stale-after-ms="staleAfterMs" :bucket-seconds="shown.bucket"
-              :sensors="orderedSensors" :chosen="method" :latest="shown.latest" :air-device-id="device.demo ? null : air?.device_id" :plugins="[selectPlugin]"
+              :sensors="orderedSensors" :chosen="chosenKey" :latest="shown.latest" :air-device-id="device.demo ? null : air?.device_id" :plugins="[selectPlugin]"
               :dividers="shown.dividers" :scales="shown.scales" />
           </template>
 
@@ -164,6 +164,8 @@
             </details>
           </form>
 
+          <PredictorPanel v-if="!device.demo && serverClip" :clip="serverClip" />
+
           <section class="panel panel--sm">
             <h2>裝置</h2>
             <dl class="kv">
@@ -177,7 +179,7 @@
       </div>
 
       <p v-if="device.demo" class="demo-note">示範資料：此衣夾的讀值、曲線與裝置資訊為前端模擬，依 11/14～11/20 五次真實晾衣實驗（當時 100 kΩ 分壓）換算成現在 1 MΩ 分壓的讀值；乾到約 3 MΩ 以上的部分是依趨勢延伸。</p>
-      <p v-else class="demo-note">重量與電容為感測器直接讀值，尚未換算；電阻在設定分壓電阻後換算成歐姆。乾燥預測之後會依選擇的衣物計算，目前尚未實作；「預測使用」的切換目前只影響顯示順序。</p>
+      <p v-else class="demo-note">重量與電容為感測器直接讀值，尚未換算；電阻在設定分壓電阻後換算成歐姆。乾燥預測由預測服務依重量（HX711）計算，狀態見「乾燥預測」。</p>
     </template>
 
   </div>
@@ -191,6 +193,8 @@ import RawCharts from '../components/clothes/RawCharts.vue';
 import { useRangeSelect, type Picked } from '../composables/useRangeSelect';
 import { HISTORY_WINDOW_MAX_MS, PRESETS, SENSORS, selectClip, useClothesHistory, withClip, type Field } from '../composables/useClothesData';
 import { useClothesMock, type Method } from '../composables/useClothesMock';
+import { dryingState } from '../composables/useDrying';
+import PredictorPanel from '../components/clothes/PredictorPanel.vue';
 import { apiFetch } from '../composables/useAuth';
 import { agoText, formatRaw, formatTime, fromTaipeiInput, toTaipeiInput } from '../utils/format';
 import { dividerAt, formatOhm, ohmMax, type Divider } from '../utils/resistance';
@@ -207,6 +211,7 @@ const {
 } = data;
 
 const device = computed(() => mock.clipById(String(route.params.id)));
+const serverClip = computed(() => dryingState.clips.value.find((c) => c.id === device.value?.id) ?? null);
 // The live readings and curves on this page are those of this clip.
 watch(() => device.value?.live ? device.value.id : null, (id) => selectClip(id), { immediate: true });
 onUnmounted(() => selectClip(null));
@@ -216,7 +221,9 @@ const method = computed<Method>(() => (device.value ? mock.methodOf(device.value
 function pickMethod(key: Method) {
   if (device.value) void mock.setMethod(device.value.id, key);
 }
-const orderedSensors = computed(() => [...SENSORS].sort((a, b) => Number(b.key === method.value) - Number(a.key === method.value)));
+// Real clips: the predictor uses the weight; demo clips keep their selectable method.
+const chosenKey = computed<Method>(() => (device.value?.demo ? method.value : 'hx711_raw'));
+const orderedSensors = computed(() => [...SENSORS].sort((a, b) => Number(b.key === chosenKey.value) - Number(a.key === chosenKey.value)));
 
 // Where the readings come from: the server for a real clip, the generator for a demo clip.
 const shown = computed(() => {

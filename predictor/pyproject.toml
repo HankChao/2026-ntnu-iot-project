@@ -1,0 +1,22 @@
+[project]
+name = "predictor"
+version = "0.1.0"
+description = "衣物乾燥預測服務：EKF（有乾重或紀錄）＋隨機森林（新衣物），結果寫進 iot_server 的 PostgreSQL"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    # 演算法核心（EKF、特徵、標註規則），和實驗共用同一份程式碼；只會裝到它的核心依賴
+    "clothes-predict",
+    "psycopg[binary]>=3.2",
+    "pyyaml>=6.0",
+]
+
+[tool.uv.sources]
+clothes-predict = { path = "../clothes_predict", editable = true }
+
+[dependency-groups]
+dev = ["pytest>=8.3"]
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"

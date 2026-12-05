@@ -15,10 +15,16 @@ import { apiFetch } from './useAuth';
 export interface Garment {
   id: string; name: string; style: StyleKey; color: string; material: Material;
   demo: boolean; dryCount: number; sessionCount: number; busy: boolean;
+  // Live prediction inputs (composables/usePrediction.ts): the dry weight WITH the clip in grams
+  // ('clip' read on a clip, 'manual' typed in + clip weight), and how many records the predictor
+  // could use as this garment's history.
+  dryWeightG: number | null; dryWeightSource: 'clip' | 'manual' | null; dryWeightAt: number | null; validRecords: number;
 }
 export type GarmentDraft = Pick<Garment, 'name' | 'style' | 'color' | 'material'>;
 // seed: demo sessions only, the seed of their simulated sensor curves (utils/demoSensor.ts).
-export interface Session { id: string; clipId: string; garmentId: string; startedAt: number; totalMin: number; demo: boolean; seed: number | null }
+// live: the prediction shown now (the predictor's, or the starting estimate with source 'baseline').
+export interface Live { source: string; scenario: string | null; etaAt: number; progress: number | null; updatedAt: number | null }
+export interface Session { id: string; clipId: string; garmentId: string; startedAt: number; totalMin: number; demo: boolean; seed: number | null; live: Live | null }
 export interface DryRecord {
   id: string; clipId: string; garmentId: string; startedAt: number; endedAt: number;
   actualMin: number | null; predictedMin: number; outcome: 'dry' | 'early'; demo: boolean; seed: number | null;
@@ -37,6 +43,7 @@ export interface Clip {
   deviceId: string | null; online: boolean; latest: ClipReading | null;
   dividers: Divider[];  // divider resistor settings for showing the resistance in ohms (oldest first)
   scales: Scale[];      // HX711 calibrations for showing the weight in grams (oldest first)
+  clipWeightG: number | null;  // the clip's own weight, added to a dry weight typed in by hand
 }
 
 const MIN = 60000;
@@ -75,13 +82,20 @@ const ms = (value: string | null) => (value ? new Date(value).getTime() : 0);
 const toClip = (c: any): Clip => ({
   id: c.id, name: c.name, topic: c.topic, demo: c.is_demo, predictMethod: c.predict_method, airboxId: c.airbox_id,
   deviceId: c.device_id ?? null, online: !!c.online, latest: c.latest ?? null, dividers: c.dividers ?? [], scales: c.scales ?? [],
+  clipWeightG: c.clip_weight_g ?? null,
 });
 const toGarment = (g: any): Garment => ({
   id: g.id, name: g.name, style: g.style, color: g.color, material: g.material, demo: g.is_demo, dryCount: g.dry_count ?? 0,
   sessionCount: g.session_count ?? 0, busy: !!g.busy,
+  dryWeightG: g.dry_weight_g ?? null, dryWeightSource: g.dry_weight_source ?? null, dryWeightAt: g.dry_weight_at ? ms(g.dry_weight_at) : null,
+  validRecords: g.valid_records ?? 0,
 });
+const toLive = (l: any): Live | null => (l ? {
+  source: l.source, scenario: l.scenario ?? null, etaAt: ms(l.eta_at), progress: l.progress ?? null, updatedAt: l.updated_at ? ms(l.updated_at) : null,
+} : null);
 const toSession = (s: any): Session => ({
   id: s.id, clipId: s.clip_id, garmentId: s.garment_id, startedAt: ms(s.started_at), totalMin: s.predicted_min, demo: s.is_demo, seed: s.demo_seed ?? null,
+  live: toLive(s.live),
 });
 const toRecord = (s: any): DryRecord => ({
   id: s.id, clipId: s.clip_id, garmentId: s.garment_id, startedAt: ms(s.started_at), endedAt: ms(s.ended_at),
@@ -149,6 +163,11 @@ export const dryingApi = {
   endSession: (sessionId: string, outcome: 'dry' | 'early' | 'cancel') =>
     write(`/sessions/${encodeURIComponent(sessionId)}/end`, 'POST', { outcome }),
   setClipMethod: (clipId: string, method: Field) => write(`/clips/${encodeURIComponent(clipId)}`, 'PATCH', { predict_method: method }),
+  setClipWeight: (clipId: string, grams: number | null) => write(`/clips/${encodeURIComponent(clipId)}`, 'PATCH', { clip_weight_g: grams }),
+  // 'clip': read the clip's weight now (the dry garment hanging on it); 'manual': grams of the garment alone.
+  setDryWeight: (garmentId: string, body: { source: 'clip'; clip_id: string } | { source: 'manual'; clip_id: string; grams: number }) =>
+    write(`/garments/${encodeURIComponent(garmentId)}/dry-weight`, 'POST', body),
+  clearDryWeight: (garmentId: string) => write(`/garments/${encodeURIComponent(garmentId)}/dry-weight`, 'DELETE'),
   removeClip: (clipId: string) => write(`/clips/${encodeURIComponent(clipId)}`, 'DELETE'),
   addDivider: (clipId: string, divider: { since: string; divider_ohm: number; open_count: number }) =>
     write(`/clips/${encodeURIComponent(clipId)}/dividers`, 'POST', divider),
