@@ -63,9 +63,14 @@ def _rolling_slope(t, w, n):
 
 
 def base_table(sess, m) -> pd.DataFrame:
-    """和 profile 無關的特徵，每分鐘一列；第 k 列只用到第 0~k 筆 obs。每場算一次後快取。"""
-    if sess["id"] in _BASE:
-        return _BASE[sess["id"]]
+    """和 profile 無關的特徵，每分鐘一列；第 k 列只用到第 0~k 筆 obs。每場算一次後快取（只給離線實驗用）。"""
+    if sess["id"] not in _BASE:
+        _BASE[sess["id"]] = compute_base(m)
+    return _BASE[sess["id"]]
+
+
+def compute_base(m) -> pd.DataFrame:
+    """base_table 的本體，不快取。正式預測服務每分鐘資料都在變長，用這個。"""
     o = obs_frame(m).reset_index(drop=True)
     t, w = o["t_h"].to_numpy(), o["w"].to_numpy()
     med5 = lambda c: o[c].rolling(5, min_periods=1).median().to_numpy()   # noqa: E731
@@ -94,13 +99,17 @@ def base_table(sess, m) -> pd.DataFrame:
         vpd_x_rate=-s60 / vpd,
         _w_now=w_now,
     ))
-    _BASE[sess["id"]] = b
     return b
 
 
 def feature_rows(sess, m, profile, ks) -> pd.DataFrame:
     """第 ks 筆時的完整特徵（FEATURES）。profile 相關的 4 個特徵在這裡加上。"""
-    b = base_table(sess, m).iloc[ks].reset_index(drop=True)
+    return features_from_base(base_table(sess, m), profile, ks)
+
+
+def features_from_base(base, profile, ks) -> pd.DataFrame:
+    """compute_base／base_table 的結果 + profile → 第 ks 筆時的完整特徵（FEATURES 順序）。"""
+    b = base.iloc[ks].reset_index(drop=True)
     has_wd = profile.get("wd") is not None
     b["prior_loss"] = profile["loss"]
     b["rem_over_rate"] = np.maximum(profile["loss"] - b["loss_g"], 0) / np.maximum(-b["slope60"], RATE_FLOOR)

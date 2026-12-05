@@ -211,17 +211,32 @@ def load_session(sess: dict, period: str = "1min") -> pd.DataFrame:
                   只有 1 Hz 的舊資料算得出來；正式環境每分鐘一筆，算出來是 0。
     """
     df = load(DATA_DIR / sess["file"])
-    df = df.loc[sess["start"]:sess["end"]].copy()
+    df = df.loc[sess["start"]:sess["end"]]
+    return frame_from_raw(df, TARE_COUNT, COUNTS_PER_GRAM, *session_divider(sess), period=period)
+
+
+def frame_from_raw(df: pd.DataFrame, tare_count: float, counts_per_gram: float, divider_ohm: float,
+                   open_count: float, period: str = "1min") -> pd.DataFrame:
+    """原始讀值 → load_session 格式（實驗 CSV 和正式預測服務的資料庫讀值共用這一份）。
+
+    df：以時間為 index（排序好），欄位 hx711_raw、ads1115_raw、touch_raw、air_temp_c、air_humi_pct（沒有的補 NaN）。
+    換算：重量 g = (hx711_raw − tare_count) / counts_per_gram；電阻見 ads_ohm（divider_ohm、open_count）。
+    每個 period 先取原始讀值的中位數再換算（電阻是非線性的，先換算再取中位數會不一樣）。
+    """
+    df = df.copy()
+    for col in ("hx711_raw", "ads1115_raw", "touch_raw", "air_temp_c", "air_humi_pct"):
+        if col not in df:
+            df[col] = float("nan")
+        df[col] = df[col].astype(float)
     df.loc[df["hx711_raw"] < HX711_FAIL_BELOW, "hx711_raw"] = float("nan")
     r = df["hx711_raw"].resample(period)
-    m = df.resample(period).median()
-    m["wind"] = counts_per_g(r.quantile(0.75) - r.quantile(0.25))
+    m = df.resample(period).median(numeric_only=True)
+    m["wind"] = (r.quantile(0.75) - r.quantile(0.25)) / counts_per_gram
     m = m.dropna(subset=["hx711_raw"])
     m["t_h"] = (m.index - m.index[0]).total_seconds() / 3600
-    m["w"] = to_grams(m["hx711_raw"])
-    div, open_count = session_divider(sess)
-    m["ohm"] = ads_ohm(m["ads1115_raw"], div, open_count)
-    m["ohm_full"] = ads_ohm(m["ads1115_raw"], div, open_count, clip=False)
+    m["w"] = (m["hx711_raw"] - tare_count) / counts_per_gram
+    m["ohm"] = ads_ohm(m["ads1115_raw"], divider_ohm, open_count)
+    m["ohm_full"] = ads_ohm(m["ads1115_raw"], divider_ohm, open_count, clip=False)
     m["ads_open"] = np.isinf(m["ohm"])
     with np.errstate(divide="ignore"):
         m["log_ohm"] = np.where(np.isfinite(m["ohm"]) & (m["ohm"] > 0), np.log10(m["ohm"].where(m["ohm"] > 0)), np.nan)
