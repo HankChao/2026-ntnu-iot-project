@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { currentValues, stationOptions, weatherRoute } from '../src/routes/weather';
-import { parseObservationStations, parseRainfallStations } from '../src/weather/cwa';
-import { findTown, parseTownshipLocation, TOWNSHIP_DATASETS } from '../src/weather/forecast';
-import { observationRow, rainRow } from '../src/weather/poller';
-import { attachOutdoor, rowsOfHistory, stationAt, WEATHER_FIELDS, type StationSetting } from '../src/weather/store';
-import { codisValue, parseCodisCsv } from '../src/weather/codis';
+import { mount } from './helpers';
+import { currentValues, stationOptions, weatherRoute } from '../src/routes/weather.route';
+import { parseObservationStations, parseRainfallStations } from '../src/services/weather/cwa.client';
+import { findTown, parseTownshipLocation, TOWNSHIP_DATASETS } from '../src/services/weather/forecast.client';
+import { observationRow, rainRow } from '../src/services/weather/poller';
+import { attachOutdoor, rowsOfHistory, stationAt } from '../src/services/weather/observations';
+import { WEATHER_FIELDS, type StationSetting } from '../src/db/repositories/weather.repo';
+import { codisValue, parseCodisCsv } from '../src/services/weather/codis';
 
 // Shaped like the CWA responses (records.Station[]); checked against the live API on 2026-11-30.
 const stationA0003 = {
@@ -172,7 +173,7 @@ describe('Outdoor columns for the clip CSV', () => {
 });
 
 describe('Weather API without a database', () => {
-  const app = new Hono().route('/weather', weatherRoute);
+  const app = mount('/weather', weatherRoute);
   const post = (body: unknown) => app.request('/weather/station', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
   it('reports 503 instead of an empty list when the database is not available', async () => {

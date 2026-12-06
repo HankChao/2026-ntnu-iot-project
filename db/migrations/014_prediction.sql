@@ -1,4 +1,4 @@
--- Applied automatically by app/src/clothes/livePrediction.ts (ensurePredictionSchema) at startup.
+-- Applied automatically by app/src/db/schema/prediction.schema.ts (ensurePredictionSchema) at startup.
 -- Live drying predictions: the predictor service (iot_server/predictor) writes session_predictions,
 -- session_labels, predict_models and predictor_status; the app only reads them.
 

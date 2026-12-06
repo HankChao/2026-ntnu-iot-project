@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { settingsRoute } from '../src/routes/settings';
-import { parseSettingsPatch } from '../src/settings/store';
+import { mount } from './helpers';
+import { settingsRoute } from '../src/routes/settings.route';
+import { parseSettingsPatch } from '../src/services/settings.service';
 
 describe('Site settings', () => {
   it('accepts only whitelisted keys with valid values', () => {
@@ -11,7 +11,7 @@ describe('Site settings', () => {
     }
   });
   it('answers 503 without a database and 400 for unknown keys', async () => {
-    const app = new Hono().route('/settings', settingsRoute);
+    const app = mount('/settings', settingsRoute);
     const patch = (body: string) => app.request('/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body });
     expect((await app.request('/settings')).status).toBe(503);
     expect((await patch('{"demo_data":true}')).status).toBe(503);

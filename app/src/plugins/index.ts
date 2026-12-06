@@ -2,7 +2,7 @@
 // Plugin Management & Dynamic Extensibility System
 // ==============================================================================
 
-import { EventBus } from '../events/bus';
+import { EventBus } from '../lib/event-bus';
 
 export interface Plugin {
   name: string;

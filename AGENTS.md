@@ -8,16 +8,19 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 
 | 目錄 | 內容 |
 | --- | --- |
-| `app/` | 後端：Bun + Hono + `Bun.sql`（PostgreSQL）+ mqtt.js。入口 `app/src/index.ts` |
-| `app/src/clothes/` | 衣夾資料：`validation.ts`（MQTT 內容檢查）、`ingest.ts`、`store.ts`（建表、查詢、CSV、空氣盒子對應）、`drying.ts`（衣夾設定、衣物庫、晾衣）、`prediction.ts`（起始估計）、`livePrediction.ts`（即時預測的表與 `live`）、`dryWeight.ts`（衣物乾重）、`weight.ts`／`resistance.ts`（重量公克、布料電阻換算）、`demo.ts`（示範資料內容、`make seed`、重設） |
+| `app/` | 後端：Bun + Hono + `Bun.sql`（PostgreSQL）+ mqtt.js。入口 `app/src/index.ts`（啟動服務），Hono app 在 `app.ts`。分層：routes → services → repositories，詳見下方「後端分層」 |
+| `app/src/routes/` | 薄路由層，`index.ts` 統一掛在 `/api/v1`：`clothes.route.ts`（latest／history／export／airboxes）、`clips.route.ts`、`garments.route.ts`、`sessions.route.ts`（含 `/clothes/demo/reset`）、`prediction.route.ts`（預測服務狀態、重新訓練）、`firmware.route.ts`、`devices.route.ts`（空氣盒子、指令、讀值、backfill）、`weather.route.ts`、`settings.route.ts`、`auth.route.ts` |
+| `app/src/middleware/` | `error.ts`（全域 `app.onError`：`HttpError` → 400／404／409，其他 → 503，訊息由 `unavailable('…')` 指定）、`auth.ts`（session、Basic Auth、OTA token 白名單、`/ws`） |
+| `app/src/lib/` | `errors.ts`（`HttpError`、`DbUnavailableError`、`mapConstraint`）、`validation.ts`（`isUuid`、`jsonBody`、`parseTimeRange`、`includeDemo`）、`event-bus.ts` |
+| `app/src/db/` | `client.ts`（連線、`requireSql(part)`：沒連線或表還沒建好就丟 `DbUnavailableError`）；`schema/`（所有 `ensure*Schema()`，`ensureAllSchemas()` 依相依順序執行）；`repositories/`（純 SQL，不碰 HTTP：`devices`、`sensors`、`clothes-raw`、`clips`（含 `clipIdForDevice`、分壓電阻、重量校正）、`garments`、`sessions`、`firmware`、`weather`、`settings`、`prediction`（預測服務的表、衣物乾重）） |
+| `app/src/services/clothes/` | 衣夾：`validation.ts`（MQTT 內容檢查）、`topics.ts`（topic 與裝置 id）、`ingest.service.ts`、`raw.service.ts`（空氣盒子對應、CSV）、`drying.service.ts`／`drying.validation.ts`（衣夾設定、衣物庫、晾衣）、`prediction.ts`（起始估計）、`livePrediction.ts`（即時預測的 `live`、狀態、重新訓練）、`dryWeight.ts`（衣物乾重）、`weight.ts`／`resistance.ts`（重量公克、布料電阻換算）、`demo.service.ts`（示範資料內容、`make seed`、重設）、`firmware.service.ts` |
 | `predictor/` | 選用的乾燥預測服務（Python 3.13 + uv）：每 60 秒標註、訓練、預測，寫回 PostgreSQL。compose `profiles: [predict]`。演算法 import `clothes_predict/src/clothes_predict`。說明在 `docs/PREDICTION.md` |
 | `clothes_predict/` | 預測實驗（scripts、out）與演算法核心（`src/clothes_predict`：EKF、特徵、標註規則、換算），`predictor/` 用 uv path 依賴共用同一份 |
-| `app/src/weather/` | 中央氣象署：`cwa.ts`（觀測抓取、解析、快取）、`forecast.ts`（鄉鎮預報）、`store.ts`（`weather_obs`、`weather_stations` 表、換站紀錄、CSV 配對 `attachOutdoor`）、`poller.ts`（每 5 分鐘檢查一次，存固定測站約每 10 分鐘一筆的觀測）、`codis.ts`（CODiS 逐時 CSV 解析）。API 在 `routes/weather.ts` |
-| `app/src/settings/` | 全站設定 `app_settings`（key → JSON，白名單在 `SETTING_DEFS`） |
-| `app/src/routes/` | API，掛在 `/api/v1`。衣夾相關的在 `clothes.ts`、`drying.ts`，全站設定在 `settings.ts` |
-| `app/src/mqtt/subscriber.ts` | 訂閱 `MAPS/+/sensor`、`MAPS/+/status`、`MAPS/+/online`、`clothes/+/raw`、`clothes/+/fw` |
+| `app/src/services/weather/` | 中央氣象署：`cwa.client.ts`（觀測抓取、解析、快取）、`forecast.client.ts`（鄉鎮預報）、`observations.ts`（換站紀錄 `stationAt`、CSV 配對 `attachOutdoor`）、`poller.ts`（每 5 分鐘檢查一次，存固定測站約每 10 分鐘一筆的觀測）、`codis.ts`（CODiS 逐時 CSV 解析）。表在 `db/repositories/weather.repo.ts`，API 在 `routes/weather.route.ts` |
+| `app/src/services/settings.service.ts` | 全站設定 `app_settings`（key → JSON，白名單在 `SETTING_DEFS`） |
+| `app/src/services/mqtt/subscriber.ts` | 訂閱 `MAPS/+/sensor`、`MAPS/+/status`、`MAPS/+/online`、`clothes/+/raw`、`clothes/+/fw` |
 | `app/tests/` | `bun test`，不需要資料庫（沒資料庫時應該回 503） |
-| `db/init.sql`、`db/migrations/` | MAPS 的資料表；衣夾的表（`clothes_raw`、`clips`、`garments`、`drying_sessions`、`app_settings`）由 `ensure*Schema()` 在啟動時自動建立 |
+| `db/init.sql`、`db/migrations/` | MAPS 的資料表；衣夾的表（`clothes_raw`、`clips`、`garments`、`drying_sessions`、`app_settings`…）由 `app/src/db/schema/` 的 `ensure*Schema()` 在啟動時自動建立 |
 | `web/` | 前端：Vue 3 + Vite + Chart.js，用 nginx 提供，`/api` 和 `/ws` 轉到 app |
 | `firmware/esp32-s3/` | ESP-IDF 6.1 韌體：定時發佈原始值（兩次之間深度睡眠），可遠端更新（OTA）。**只訂閱 `<topic>/ota`，沒有歸零或校正功能** |
 | `mosquitto/` | MQTT broker 設定；`conf.d/`、`certs/` 給選用的 8883 TLS（`scripts/setup.sh tls`） |
@@ -26,7 +29,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 
 ### MQTT 約定（衣夾）
 - 每支衣夾有自己的裝置 id（ESP32 的 Wi-Fi MAC，12 碼大寫十六進位，例如 `FC012CD245E0`），topic 由 id 組成：`clothes/<id>/raw`（資料）、`clothes/<id>/ota`（更新指令）、`clothes/<id>/fw`（韌體回報）。
-- 後端用萬用字元訂閱，**新衣夾不用在伺服器設定任何東西**：第一筆訊息就會註冊（`store.clipIdForDevice`）。第一個出現的 id 接手還沒有裝置的衣夾-01，之後的 id 自動新增一支（名稱可在網頁改）。
+- 後端用萬用字元訂閱，**新衣夾不用在伺服器設定任何東西**：第一筆訊息就會註冊（`clips.repo.ts` 的 `clipIdForDevice`）。第一個出現的 id 接手還沒有裝置的衣夾-01，之後的 id 自動新增一支（名稱可在網頁改）。
 - `clothes/<id>/raw` **約每分鐘一筆**（有人碰衣夾時每 10 秒），QoS 1，`retain=false`；兩次回報之間 ESP32 深度睡眠，`hx711_raw` 是 10 次讀值的中位數
 - 超過 3 分鐘沒收到才算資料中斷：後端 `CLIP_STALE_MS`，`/latest` 會回 `stale` 與 `stale_after_ms`，前端照這個值顯示，不要自己寫死秒數
 - 內容 `{"hx711_raw":int|null,"ads1115_raw":int|null,"touch_raw":int|null}`，只接受這三個欄位；讀取失敗傳 `null`
@@ -53,7 +56,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 單筆紀錄：`GET /sessions/:id`（晾衣中或已結束）、`PATCH /sessions/:id`（只限已結束：`garment_id`、`started_at`、`ended_at`；衣物要同為真/示範，時間要開始早於結束、不晚於現在、最長 48 小時，`dry` 紀錄重算 `actual_min`，`predicted_min` 保留當時的值）、`DELETE /sessions/:id`（只限已結束；晾衣中用 end `cancel`）。
 - 起始估計（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。開始晾衣時存成 `predicted_min`，也是即時預測的後備。
 - 即時預測（`livePrediction.ts`，詳見 `docs/PREDICTION.md`）：
-  - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`，以及 `predictor_requests` 的 `started_at`/`done_at`/`result`；**表由 app 的 `ensurePredictionSchema()` 建立**（migration 014），predictor 不建表、只寫這些、不碰示範資料。
+  - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`，以及 `predictor_requests` 的 `started_at`/`done_at`/`result`；**表由 app 的 `ensurePredictionSchema()`（`db/schema/prediction.schema.ts`）建立**（migration 014），predictor 不建表、只寫這些、不碰示範資料。
   - 晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`。最新預測超過 5 分鐘、`prediction_enabled` 關閉或示範紀錄時 `source = 'baseline'`、`eta_at` = 起始估計。網站**不能依賴**預測服務。
   - `GET /sessions/:id/prediction`（預測歷史與 EKF 曲線）、`GET /prediction/status`、`POST /prediction/retrain`（排手動重新訓練，等待中的沿用）、`POST/DELETE /garments/:id/dry-weight`（`source: clip` 讀衣夾目前重量，或 `manual` 克數 + `clip_weight_g`）。衣物列表多 `dry_weight_g`、`dry_weight_source`、`dry_weight_at`、`valid_records`。
   - 改紀錄時間會刪掉它的 `session_labels`，讓 predictor 重標。
@@ -61,10 +64,10 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - **示範資料**：和真資料存在同一組表（`clips`、`garments`、`drying_sessions`），以 `is_demo = true` 標記。
   - 列表 API 預設**不回傳**示範資料，要帶 `?demo=include`；每一筆都有 `is_demo`。
   - 複合 FK `(clip_id, is_demo)`、`(garment_id, is_demo)` 保證一筆晾衣和它的衣夾、衣物同為真或同為示範；混用時 API 回 400。
-  - 示範資料不會在啟動時寫入，要執行 `make seed`（已經有就略過）；`POST /demo/reset` 只重建示範資料。衣夾-01 不會有示範資料。示範資料（`demo.ts`）用名稱互相參照，id 由資料庫產生。
-- 韌體更新（`firmware.ts`，表 `firmware_images`、`firmware_jobs`、`clip_firmware` 由 `ensureFirmwareSchema()` 建立）：
+  - 示範資料不會在啟動時寫入，要執行 `make seed`（已經有就略過）；`POST /demo/reset` 只重建示範資料。衣夾-01 不會有示範資料。示範資料（`demo.service.ts`）用名稱互相參照，id 由資料庫產生。
+- 韌體更新（`firmware.service.ts`，表 `firmware_images`、`firmware_jobs`、`clip_firmware` 由 `ensureFirmwareSchema()` 建立）：
   - `GET /firmware`（映像檔清單、最近的更新、各衣夾回報的版本）、`POST /firmware`（multipart `file`，只收 ESP32-S3 app image，最大 3 MB）、`POST /firmware/:id/rollout`（`clip_ids`: `"all"` 或 id 陣列，只會排給實體衣夾）、`POST /firmware/jobs/:id/cancel`（只有還在排隊的能取消）。
-  - `GET /firmware/:id/image?token=` 是給衣夾下載用的，不需要登入，靠指令裡的 token；`api.ts` 的 session middleware 對這個路徑放行。
+  - `GET /firmware/:id/image?token=` 是給衣夾下載用的，不需要登入，靠指令裡的 token；`middleware/auth.ts` 的 `apiAuth` 對這個路徑放行。
   - 衣夾用 `http://<MQTT host>:<FIRMWARE_HTTP_PORT>` 下載（預設 `WEB_PORT`，也就是 web 容器的 nginx）。nginx 對上傳路徑放寬到 4 MB。
   - 示範衣夾沒有實體裝置，它們的更新進度由前端模擬（`useFirmware.ts`）。
 - 錯誤：呼叫端的錯誤用 `HttpError` 回 400／404／409，資料庫問題回 503。
@@ -75,7 +78,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - **只存晾衣用得到的欄位**：氣溫、濕度、風速、近 1 小時雨量、今日累積雨量、日照（今日累計）、天氣文字，CODiS 另有 `sunshine_1h_h`、`radiation_1h_mj`。風向、氣壓、陣風、紫外線、10 分鐘雨量、原始 JSON 刻意不存，不要加回來。
 - `observed_at` 是氣象署的觀測時間（這是例外：衣夾讀值的時間才一律由後端加）。`fetched_at` 是後端抓到的時間。
 - **`WeatherElement.Now.Precipitation`（API 的 `rain_mm`、表的 `rain_day_mm`）是本日 0 時至今累積雨量**，不是現在在下雨；現在的雨用 O-A0002 的 `rain_1h_mm`。
-- 預報（`weather/forecast.ts`）：測站所在縣市的 F-D0047 鄉鎮預報（`TOWNSHIP_DATASETS`，2026-11-30 核對過），取行政區那一筆，每 3 小時一段（天氣代碼、3 小時降雨機率、該段開始的溫度）。抓不到回 `forecast_error`，不用縣市預報代替。
+- 預報（`services/weather/forecast.client.ts`）：測站所在縣市的 F-D0047 鄉鎮預報（`TOWNSHIP_DATASETS`，2026-11-30 核對過），取行政區那一筆，每 3 小時一段（天氣代碼、3 小時降雨機率、該段開始的溫度）。抓不到回 `forecast_error`，不用縣市預報代替。
 - 天氣圖示：7 個 SVG（`web/src/assets/weather/`），`?raw` inline 才能跟主題變色。預報照代碼分類，觀測只有文字（O-A0003 `Weather`）就查 `OBSERVED_TEXT`，查不到用當下預報的代碼（`web/src/utils/weatherIcon.ts`，對照表 `docs/WEATHER-CODES.md`）。
 - 欄位路徑有疑問時用 `make weather-check`（可加 `--station`）對照原始欄位。
 - 開放資料 API 只給最新一筆；之前的時段用 CODiS 逐時 CSV 匯入（`scripts/import-codis.ts`，`dataset = 'CODiS'`，該小時的量存在 `rain_1h_mm`、`sunshine_1h_h`、`radiation_1h_mj`）。
@@ -84,6 +87,16 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 
 ### 全站設定（`/api/v1/settings`）
 `GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`）、`predict_retrain_hour`（0–23/null）、`predict_retrain_delay_min`（0–1440/null；兩者預設 null = 不自動訓練，優先於 `predictor.yaml`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
+
+### 後端分層（`app/src`）
+依 Hono 官方「Building a Larger Application」：獨立的 `Hono` 子路由 + 全域 `onError`，不用 ORM、不用 Controller class。
+- **routes**：只解析參數、呼叫 service／repository、回傳 JSON。錯誤直接 `throw`：呼叫端的錯用 `HttpError(400|404|409)`，其他（資料庫、MQTT）交給 `onError` 回 503。每條路由前面放 `unavailable('資料庫無法…')` 指定 503 的訊息。路由不要自己 try/catch 假裝成功。
+- **services**：商業邏輯、純函式（換算、預測、驗證）與外部整合（MQTT、氣象署）。需要交易時用 repository 的 `withDrying(tx => …)`，把 `tx` 傳給 repository。
+- **repositories**：只有 SQL，不碰 `Context` 或 HTTP 狀態碼。用 `requireSql('drying')` 這類寫法取得連線：沒連線或該組表還沒建好會丟 `DbUnavailableError`（→ 503）。UUID 參數寫 `${id}::uuid`，JSONB 寫 `${JSON.stringify(v)}::text::jsonb`。
+- **schema**：新表或新欄位加在 `db/schema/*.schema.ts`（`CREATE TABLE IF NOT EXISTS`／`ADD COLUMN IF NOT EXISTS`），需要時放進 `ensureAllSchemas()` 的順序裡，並在 `db/migrations/` 放一份 SQL。
+- **測試**：`tests/helpers.ts` 的 `mount(prefix, route)` 會套上全域錯誤處理；`/clothes` 底下全部用 `routes/index.ts` 的 `clothesApi`。
+- 空氣盒子（MAPS）的 `devices.repo.ts`／`sensors.repo.ts` 沿用 MAPS-server 的記憶體替身（`repositories/memory.ts`，只為了讓舊的 MAPS 測試不用資料庫）；衣夾、晾衣、韌體、天氣、設定一律沒有替身，沒資料庫就 503。
+- `GET /api/v1/devices` 每台盒子多帶 `latest`（和 `/devices/:id/sensor/latest` 的 `data` 一樣的一筆）與 `last_reading`，列表頁不用再逐台查詢。
 
 ## 指令
 

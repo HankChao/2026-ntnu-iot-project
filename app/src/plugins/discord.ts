@@ -3,7 +3,7 @@
 // ==============================================================================
 
 import type { Plugin } from './index';
-import type { EventBus } from '../events/bus';
+import type { EventBus } from '../lib/event-bus';
 
 export const discordPlugin: Plugin = {
   name: 'discord-bot',

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { clothesRoute } from '../src/routes/clothes';
-import { HttpError, parseClipPatch } from '../src/clothes/drying';
-import { parseDryWeight } from '../src/clothes/dryWeight';
-import { LIVE_MAX_AGE_MS, liveOf } from '../src/clothes/livePrediction';
-import { parseSettingsPatch } from '../src/settings/store';
+import { mount } from './helpers';
+import { clothesApi } from '../src/routes';
+import { HttpError } from '../src/lib/errors';
+import { parseClipPatch } from '../src/services/clothes/drying.validation';
+import { parseDryWeight } from '../src/services/clothes/dryWeight';
+import { LIVE_MAX_AGE_MS, liveOf } from '../src/services/clothes/livePrediction';
+import { parseSettingsPatch } from '../src/services/settings.service';
 
 const CLIP = '11111111-1111-4111-8111-111111111111';
 const GARMENT = '22222222-2222-4222-8222-222222222222';
@@ -70,7 +71,7 @@ describe('Dry weight and clip weight', () => {
 });
 
 describe('Prediction routes without a database', () => {
-  const app = new Hono().route('/clothes', clothesRoute);
+  const app = mount('/clothes', clothesApi);
   const send = (method: string, path: string, body?: unknown) => app.request(path, {
     method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
   });

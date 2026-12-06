@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { HttpError } from '../src/clothes/drying';
-import { ADS_INPUT_OHM, OPEN_FRACTION, countToOhm, dividerAt, ohmMax, parseDivider } from '../src/clothes/resistance';
-import { clothesRoute } from '../src/routes/clothes';
+import { mount } from './helpers';
+import { HttpError } from '../src/lib/errors';
+import { ADS_INPUT_OHM, OPEN_FRACTION, countToOhm, dividerAt, ohmMax, parseDivider } from '../src/services/clothes/resistance';
+import { clothesApi } from '../src/routes';
 
 const status = (fn: () => unknown) => { try { fn(); return 0; } catch (error) { return error instanceof HttpError ? error.status : -1; } };
 // The clip's real setups: 1 MΩ divider (open reading 22740), earlier 100 kΩ (open reading 25780).
@@ -48,7 +48,7 @@ describe('Fabric resistance from the ADS1115 reading', () => {
 });
 
 describe('Divider API without a database', () => {
-  const app = new Hono().route('/clothes', clothesRoute);
+  const app = mount('/clothes', clothesApi);
   const ID = '11111111-1111-4111-8111-111111111111';
   const post = (path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   it('rejects bad input first, then answers 503', async () => {

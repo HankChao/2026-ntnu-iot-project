@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { apiRouter } from '../src/routes/api';
+import { mount } from './helpers';
+import { apiRouter } from '../src/routes';
 
 process.env.ADMIN_USERNAME = 'admin';
 process.env.ADMIN_PASSWORD_HASH = '$apr1$testsalt$whrPRbusxE1/eicd7bmek.';
@@ -11,8 +11,7 @@ delete process.env.ADMIN_PASSWORD_UPGRADE_FILE;
 const json = async <T>(response: Response) => await response.json() as T;
 
 describe('REST API Routes', () => {
-  const app = new Hono();
-  app.route('/api/v1', apiRouter);
+  const app = mount('/api/v1', apiRouter);
   let cookie = '';
   let csrfToken = '';
 
