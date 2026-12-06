@@ -1,11 +1,19 @@
 // Real clothes-clip data from the server: latest reading, air box picker and history window.
-// Moved out of the old ClothesView so the header,
-// the overview and the clip detail page share one copy (logic unchanged).
+// The header, the overview and the clip detail page share one copy.
 //
-// It is a module-level store. Each consumer calls useClothesLive() / useClothesHistory()
-// from setup; polling runs only while at least one consumer is mounted.
+// It is a module-level store. Each consumer calls useClothesLive() / useClothesHistory() from setup.
+// While at least one is mounted:
+//   - the latest reading, the air box list and the history window are loaded once over REST
+//     (again when the clip, the air box or the window changes);
+//   - after that only /ws messages change them (realtime/wsClient.ts): `clothes_raw` for the followed
+//     clip and `sensor` for its air box. Nothing is polled, so with no new reading nothing moves —
+//     neither the values nor the time axis;
+//   - "data interrupted" is a local timer (no request): no reading for stale_after_ms (from the server);
+//   - when the socket comes back after a drop, latest and history are reloaded to fill the gap.
+// See docs/REALTIME.md.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DAY_MS, fromTaipeiInput, toTaipeiInput } from '../utils/format';
+import { onReconnect, subscribe, type ClothesRawMessage, type SensorMessage } from '../realtime/wsClient';
 import { apiFetch } from './useAuth';
 
 export type Field = 'hx711_raw' | 'ads1115_raw' | 'touch_raw';
@@ -32,6 +40,12 @@ const stale = ref(true);
 const staleAfterMs = ref(3 * 60000);  // from the server: no report for this long = interrupted
 const loaded = ref(false);
 const air = ref<AirLatest | null>(null);  // null: no air box has ever reported
+// The server's AIR_MAX_AGE_MS: an air reading older than this counts as stale (as in GET /latest).
+const AIR_STALE_MS = 5 * 60000;
+// Server clock minus this browser's clock, from the last GET /latest, so ages are measured on the
+// server's clock (reading times are server times).
+let clockOffset = 0;
+const serverNow = () => Date.now() + clockOffset;
 
 // Per-clip settings live on the server (/api/v1/clothes/clips), so every browser pairs the clip
 // with the same air box. The live state below follows one real clip at a time: the one a page
@@ -85,7 +99,6 @@ export async function request(path: string, init: { method?: string; body?: unkn
   } finally { clearTimeout(timeout); controllers.delete(controller); }
 }
 
-let airboxesLoaded = 0;
 async function loadAirboxes() {
   try {
     const version = airboxVersion;
@@ -94,7 +107,7 @@ async function loadAirboxes() {
       request('/api/v1/clothes/clips'),
     ]);
     if (!liveUsers || version !== airboxVersion) return;
-    airboxes.value = boxes.airboxes; defaultAirboxId.value = boxes.default_id; airboxesLoaded = Date.now();
+    airboxes.value = boxes.airboxes; defaultAirboxId.value = boxes.default_id;
     realClips = clips.clips.filter((clip: ClipSettings) => !clip.is_demo);
     clipSettings.value = followedClip();
   } catch { /* the picker keeps its last list */ }
@@ -107,7 +120,7 @@ function airboxChanged(id: string | null) {
   air.value = null; airRecords.value = [];
   if (liveUsers) void loadLatest();
   if (!historyUsers) return;
-  if (mode.value === 'custom') void loadHistory(range.value.start, range.value.end); else historyUpdated = 0;
+  if (mode.value === 'custom') void loadHistory(range.value.start, range.value.end); else void loadPreset();
 }
 
 // Saves a clip setting on the server; the page only changes once it is stored. Returns false on failure.
@@ -132,12 +145,32 @@ async function loadLatest() {
     const version = airboxVersion;
     const data = await request(`/api/v1/clothes/latest?${withClip(new URLSearchParams())}`);
     if (!liveUsers || version !== airboxVersion) return;  // the pairing changed meanwhile
-    latest.value = data.data; stale.value = data.stale;
+    const serverTime = Date.parse(data.server_time);
+    if (Number.isFinite(serverTime)) clockOffset = serverTime - Date.now();
+    // A reading that arrived over /ws while this request was on its way is newer: keep it.
+    if (!latest.value || !data.data || newer(data.data, latest.value)) latest.value = data.data;
     if (typeof data.stale_after_ms === 'number') staleAfterMs.value = data.stale_after_ms;
     mqttConnected.value = data.mqtt_connected; ingestionError.value = data.ingestion_error;
     air.value = data.air ?? null;
     error.value = ''; loaded.value = true;
+    refreshAges();
   } catch { if (liveUsers) error.value = '無法取得最新資料'; }
+}
+
+// Reading ids grow with every stored reading (bigint as text).
+const idNumber = (reading: Reading) => { try { return BigInt(reading.id); } catch { return -1n; } };
+const newer = (a: Reading, b: Reading) => idNumber(a) > idNumber(b);
+
+// "Data interrupted" and the air box's age, on the local clock only (no request).
+function refreshAges() {
+  const now = serverNow();
+  const at = latest.value ? Date.parse(latest.value.timestamp) : NaN;
+  stale.value = !Number.isFinite(at) || now - at > staleAfterMs.value;
+  const box = air.value;
+  if (box?.timestamp) {
+    const age = Math.max(0, now - Date.parse(box.timestamp));
+    if (box.age_ms !== age || box.stale !== age > AIR_STALE_MS) air.value = { ...box, age_ms: age, stale: age > AIR_STALE_MS };
+  }
 }
 
 const connectionTone = computed<'live' | 'waiting' | 'failed'>(() =>
@@ -172,10 +205,7 @@ const customStart = ref('');
 const customEnd = ref('');
 const rangeError = ref('');
 const range = ref({ start: new Date(Date.now() - 15 * 60000), end: new Date() });
-let historyUpdated = 0;
 let historyRequest = 0;
-// Short windows refresh often; a week changes by one point per few minutes, so it refreshes rarely.
-const refreshSeconds = computed(() => Number(mode.value) > 1440 ? 300 : Number(mode.value) > 60 ? 30 : 5);
 
 async function loadHistory(start: Date, end: Date) {
   const id = ++historyRequest;  // ignore responses for a range the user already left
@@ -188,14 +218,45 @@ async function loadHistory(start: Date, end: Date) {
     range.value = { start, end };
     records.value = data.records; truncated.value = data.truncated; bucketSeconds.value = data.bucket_seconds ?? 0;
     airRecords.value = data.air?.records ?? [];
-    historyError.value = ''; historyUpdated = Date.now();
+    historyError.value = '';
+    // A reading that came over /ws while this request was on its way may be missing from it.
+    if (mode.value !== 'custom') queueMicrotask(() => { if (latest.value) appendReading(latest.value); });
   } catch { if (historyUsers && id === historyRequest) historyError.value = '歷史資料更新失敗，正在等待重新連線。'; }
   finally { if (historyUsers && id === historyRequest) historyLoading.value = false; }
 }
 
+// A preset window ends now. Only (re)loading it and new readings move it; time alone does not.
 function loadPreset() {
-  const end = new Date();
+  const end = new Date(serverNow());
   return loadHistory(new Date(end.getTime() - Number(mode.value) * 60000), end);
+}
+const presetMs = () => Number(mode.value) * 60000;
+
+// A new reading of the followed clip: the preset window moves to end at it, points that left the
+// window are dropped. A custom window is fixed and is not touched. Over a bucketed window (longer
+// ranges are averaged by the server) a raw reading is added only once per bucket, so the tail does
+// not get denser than the rest of the curve.
+function appendReading(reading: Reading) {
+  if (!historyUsers || mode.value === 'custom' || historyLoading.value) return;
+  const list = records.value;
+  const last = list[list.length - 1];
+  if (last && !newer(reading, last)) return;
+  const at = Date.parse(reading.timestamp);
+  const end = new Date(Math.max(at, range.value.end.getTime()));
+  const start = new Date(end.getTime() - presetMs());
+  const tooSoon = bucketSeconds.value > 0 && last && at - Date.parse(last.timestamp) < bucketSeconds.value * 1000;
+  const kept = list.filter((r) => Date.parse(r.timestamp) >= start.getTime());
+  records.value = tooSoon ? kept : [...kept, reading];
+  airRecords.value = airRecords.value.filter((r) => Date.parse(r.timestamp) >= start.getTime());
+  range.value = { start, end };
+}
+
+function appendAir(reading: AirReading) {
+  if (!historyUsers || mode.value === 'custom' || historyLoading.value) return;
+  const at = Date.parse(reading.timestamp);
+  const last = airRecords.value[airRecords.value.length - 1];
+  if (!Number.isFinite(at) || (last && at <= Date.parse(last.timestamp)) || at < range.value.start.getTime()) return;
+  airRecords.value = [...airRecords.value, reading];
 }
 
 function applyCustom() {
@@ -216,29 +277,70 @@ watch(mode, (value) => {
     customStart.value = toTaipeiInput(range.value.start); customEnd.value = toTaipeiInput(range.value.end);
     return;
   }
-  historyUpdated = 0; historyLoading.value = true; records.value = [];
+  historyLoading.value = true; records.value = [];
+  if (historyUsers) void loadPreset();
 });
 
-// ---------------------------------------------------------------- polling (ref-counted)
+// ---------------------------------------------------------------- realtime (ref-counted)
 let liveUsers = 0;
 let historyUsers = 0;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let running = false;
+let ageTimer: ReturnType<typeof setInterval> | undefined;
+let unsubscribe: Array<() => void> = [];
 
-async function poll() {
-  const historyDue = historyUsers > 0 && mode.value !== 'custom' && Date.now() - historyUpdated >= refreshSeconds.value * 1000;
-  const listDue = Date.now() - airboxesLoaded >= 30000;
-  await Promise.all([loadLatest(), historyDue ? loadPreset() : Promise.resolve(), listDue ? loadAirboxes() : Promise.resolve()]);
-  if (liveUsers) timer = setTimeout(poll, 1000); else running = false;
+const followedClipId = () => selectedClipId.value ?? clipSettings.value?.id ?? null;
+
+function onClothesRaw(message: ClothesRawMessage) {
+  // Before the clip list has loaded we do not know which clip the server follows: wait for REST.
+  if (!followedClipId() || message.clip_id !== followedClipId()) return;
+  const reading: Reading = {
+    id: message.id, timestamp: message.timestamp,
+    hx711_raw: message.hx711_raw, ads1115_raw: message.ads1115_raw, touch_raw: message.touch_raw,
+  };
+  if (latest.value && !newer(reading, latest.value)) return;
+  latest.value = reading;
+  // A stored reading proves ingestion and MQTT work right now.
+  ingestionError.value = null; mqttConnected.value = true; error.value = ''; loaded.value = true;
+  refreshAges();
+  appendReading(reading);
 }
-function ensurePolling() {
-  if (running) return;
-  running = true;
-  void poll();
+
+function onSensor(message: SensorMessage) {
+  const box = airboxes.value.find((b) => b.device_id === message.device_id);
+  if (box) Object.assign(box, { last_reading: message.timestamp, connected: true });
+  if (message.device_id !== (air.value?.device_id ?? defaultAirboxId.value)) return;
+  const reading: AirReading = { timestamp: message.timestamp, temp: message.sensor?.temp ?? null, humi: message.sensor?.humi ?? null };
+  air.value = { device_id: message.device_id, ...reading, age_ms: 0, stale: false };
+  refreshAges();
+  appendAir(reading);
+}
+
+// Everything the server knows may have changed while the socket was down.
+function resync() {
+  void loadLatest();
+  void loadAirboxes();
+  if (historyUsers) {
+    if (mode.value === 'custom') void loadHistory(range.value.start, range.value.end); else void loadPreset();
+  }
+}
+
+function start() {
+  if (unsubscribe.length) return;
+  unsubscribe = [
+    subscribe('clothes_raw', onClothesRaw),
+    subscribe('sensor', onSensor),
+    // Pairing or clip list changed in another tab (or a new clip registered).
+    subscribe('drying_changed', (message) => { if (message.entity === 'clip') void loadAirboxes(); }),
+    subscribe('online', () => { void loadAirboxes(); }),
+    onReconnect(resync),
+  ];
+  void loadAirboxes();
+  void loadLatest();
+  ageTimer = setInterval(refreshAges, 5000);
 }
 function stopIfIdle() {
   if (liveUsers) return;
-  clearTimeout(timer); running = false;
+  unsubscribe.forEach((off) => off()); unsubscribe = [];
+  clearInterval(ageTimer);
   controllers.forEach((controller) => controller.abort());
 }
 
@@ -250,9 +352,15 @@ export function selectClip(id: string | null) {
   selectedClipId.value = id;
   clipSettings.value = followedClip();
   if ((id ?? clipSettings.value?.id ?? null) === before) return;
-  airboxVersion++; airboxesLoaded = 0; historyUpdated = 0;
+  airboxVersion++;
   latest.value = null; stale.value = true; loaded.value = false; air.value = null;
   records.value = []; airRecords.value = []; historyLoading.value = true;
+  if (!liveUsers) return;
+  void loadAirboxes();
+  void loadLatest();
+  if (historyUsers) {
+    if (mode.value === 'custom') void loadHistory(range.value.start, range.value.end); else void loadPreset();
+  }
 }
 
 // ---------------------------------------------------------------- public API
@@ -267,23 +375,25 @@ const liveState = {
 export const clothesLiveState = liveState;
 
 export function useClothesLive() {
-  onMounted(() => { liveUsers++; ensurePolling(); });
+  onMounted(() => { liveUsers++; start(); });
   onUnmounted(() => { liveUsers--; stopIfIdle(); });
   return liveState;
 }
 
-// History also needs the live poll, so it registers as a live user too.
+// History also needs the live readings, so it registers as a live user too.
 export function useClothesHistory() {
   onMounted(() => {
     liveUsers++; historyUsers++;
-    if (mode.value !== 'custom') historyUpdated = 0;  // refresh as soon as a page opens
-    ensurePolling();
+    start();
+    // Load the window as soon as a page opens.
+    historyLoading.value = true;
+    if (mode.value === 'custom') void loadHistory(range.value.start, range.value.end); else void loadPreset();
   });
   onUnmounted(() => { liveUsers--; historyUsers--; stopIfIdle(); });
   return {
     ...liveState,
     records, airRecords, historyError, historyLoading, truncated, bucketSeconds,
-    mode, customStart, customEnd, rangeError, range, refreshSeconds, applyCustom, loadHistory,
+    mode, customStart, customEnd, rangeError, range, applyCustom, loadHistory,
   };
 }
 

@@ -10,6 +10,7 @@
 import { timingSafeEqual, randomBytes } from 'node:crypto';
 import { HttpError } from '../../lib/errors';
 import { isUuid } from '../../lib/validation';
+import { globalEventBus, type FirmwareUpdateEvent } from '../../lib/event-bus';
 import { mqttPublisher } from '../mqtt/publisher';
 import { clipIdForDevice, defaultClipId } from '../../db/repositories/clips.repo';
 import * as repo from '../../db/repositories/firmware.repo';
@@ -75,15 +76,22 @@ export function parseRolloutTarget(body: unknown): 'all' | string[] {
   throw new HttpError(400, 'clip_ids 必須是 "all" 或衣夾 id 陣列');
 }
 
+// Pages reload GET /firmware when they hear this.
+function announce(reason: FirmwareUpdateEvent['reason'], clipId: string | null = null) {
+  globalEventBus.emit('firmware_update', { reason, clip_id: clipId, timestamp: new Date().toISOString() });
+}
+
 export async function saveFirmwareImage(filename: string, bytes: Uint8Array) {
   const info = parseFirmwareImage(bytes);
-  return repo.insertImage({
+  const image = await repo.insertImage({
     ...info,
     filename: filename.replace(/[^\w.\-]/g, '_').slice(0, 80) || 'firmware.bin',
     size: bytes.length,
     token: randomBytes(16).toString('hex'),
     base64: Buffer.from(bytes).toString('base64'),
   });
+  announce('upload');
+  return image;
 }
 
 export async function firmwareImageData(id: string, token: string): Promise<Buffer | null> {
@@ -124,6 +132,7 @@ export async function startRollout(imageId: string, target: 'all' | string[]) {
     await mqttPublisher.publishRaw(commandTopic(clip.device_id)!, otaCommand(image), true);
     started += 1;
   }
+  if (started) announce('rollout');
   return { started, current };
 }
 
@@ -134,6 +143,7 @@ export async function cancelFirmwareJob(jobId: string) {
     throw await repo.jobExists(jobId) ? new HttpError(409, '衣夾已經開始下載或更新已結束，無法取消') : new HttpError(404, '找不到這筆更新');
   }
   await clearCommand(cancelled.device_id);
+  announce('cancel', cancelled.clip_id);
 }
 
 // A clip's report on its `fw` topic: remembers what it runs and moves its job along.
@@ -144,6 +154,14 @@ export async function ingestFirmwareReport(deviceId: string | null, text: string
   const clipId = deviceId ? await clipIdForDevice(deviceId) : await defaultClipId();
   if (!clipId) return;
   await repo.saveClipFirmware(clipId, report.version, report.sha, now);
+  try {
+    await advanceJob(clipId, deviceId, report, now);
+  } finally {
+    announce('report', clipId);  // the reported version changed even when no job moved
+  }
+}
+
+async function advanceJob(clipId: string, deviceId: string | null, report: FirmwareReport, now: Date) {
   const job = await repo.activeJobOfClip(clipId);
   if (!job) return;
   if (report.state === 'running' && report.sha === job.elf_sha) {

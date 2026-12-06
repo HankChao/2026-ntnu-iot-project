@@ -95,3 +95,26 @@ export async function clearGarmentDryWeight(garmentId: string): Promise<boolean>
     WHERE id = ${garmentId}::uuid RETURNING id`;
   return rows.length > 0;
 }
+
+// ===== Change detection (services/clothes/predictionWatch.ts) =====
+// What the website shows from the predictor's tables, reduced to a few values that change whenever
+// something on screen would: the newest shown prediction, how many active sessions have a fresh one
+// (a session falls back to the starting estimate when its prediction gets old), the switch in the
+// settings, the predictor's heartbeat and the newest change to a retrain request.
+export async function predictionSignature(liveMaxAgeMs: number) {
+  const rows = await requireSql('prediction')`
+    SELECT
+      (SELECT max(created_at) FROM session_predictions WHERE shown) AS last_prediction,
+      (SELECT count(*)::int FROM drying_sessions s
+        WHERE s.ended_at IS NULL AND NOT s.is_demo AND EXISTS (
+          SELECT 1 FROM session_predictions p WHERE p.session_id = s.id AND p.shown
+            AND p.created_at > now() - make_interval(secs => ${liveMaxAgeMs / 1000})
+        )) AS fresh_sessions,
+      (SELECT value::text FROM app_settings WHERE key = 'prediction_enabled') AS enabled,
+      (SELECT updated_at FROM predictor_status WHERE id = 1) AS status_updated,
+      (SELECT max(greatest(requested_at, coalesce(started_at, requested_at), coalesce(done_at, requested_at)))
+        FROM predictor_requests) AS last_request`;
+  return rows[0] as {
+    last_prediction: Date | null; fresh_sessions: number; enabled: string | null; status_updated: Date | null; last_request: Date | null;
+  };
+}

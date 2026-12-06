@@ -22,6 +22,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 | `app/tests/` | `bun test`，不需要資料庫（沒資料庫時應該回 503） |
 | `db/init.sql`、`db/migrations/` | MAPS 的資料表；衣夾的表（`clothes_raw`、`clips`、`garments`、`drying_sessions`、`app_settings`…）由 `app/src/db/schema/` 的 `ensure*Schema()` 在啟動時自動建立 |
 | `web/` | 前端：Vue 3 + Vite + Chart.js，用 nginx 提供，`/api` 和 `/ws` 轉到 app |
+| `docs/REALTIME.md` | **通訊規則與 `/ws` 訊息格式**：初始載入／歷史／匯出／寫入走 REST，即時更新走全站唯一一條 `/ws`（`web/src/realtime/wsClient.ts`），不輪詢、不用 SSE |
 | `firmware/esp32-s3/` | ESP-IDF 6.1 韌體：定時發佈原始值（兩次之間深度睡眠），可遠端更新（OTA）。**只訂閱 `<topic>/ota`，沒有歸零或校正功能** |
 | `mosquitto/` | MQTT broker 設定；`conf.d/`、`certs/` 給選用的 8883 TLS（`scripts/setup.sh tls`） |
 | `scripts/setup.sh`、`setup.ps1` | 建立 `.env`、產生密碼、印出裝置設定、TLS、`check` 檢查被拒絕的裝置。說明在 `docs/MQTT.md` |
@@ -133,7 +134,8 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 ## 前端架構（`web/src`）
 
 - **主題**：`styles/main.css` 定義深色（預設）和亮色兩組 token（`--bg --sf --tx --ac --wa …`），舊的 `--color-*` 也對應到同一組 token，所以空氣盒子頁面也會跟著換色。SVG 和 Chart.js 需要實際色碼時用 `composables/useTheme.ts` 的 `palette`；兩邊的色碼要保持一致。
-- **真實資料**：`composables/useClothesData.ts`。module 層級的共用狀態，`useClothesLive()`／`useClothesHistory()` 只在有頁面使用時才輪詢。衣夾-01 配對的空氣盒子從 `/clips` 讀，改的時候 `PATCH /clips/c1`，伺服器存好才更新畫面（`setClipAirbox`）。示範衣夾的預測方式走 `useClothesMock` 的 `setMethod`；實體衣夾的預測只用重量，衣夾詳細頁顯示預測服務狀態（`components/clothes/PredictorPanel.vue`）。
+- **即時更新**：全站只有一條 `/ws`（`realtime/wsClient.ts`：`subscribe(type, handler)`、`onReconnect(handler)`，斷線 1 s → 30 s 退避重連）。不要再開新的 WebSocket，也不要加輪詢；格式和規則見 `docs/REALTIME.md`。
+- **真實資料**：`composables/useClothesData.ts`。module 層級的共用狀態，`useClothesLive()`／`useClothesHistory()` 有頁面使用時，先用 REST 載入一次 `/latest`、`/history`、`/airboxes`，之後只靠 `/ws` 的 `clothes_raw`（目前跟著的衣夾）和 `sensor`（配對的空氣盒子）更新：**沒有新讀值時數值和時間軸都不動**，有新讀值時把點接上去、時間窗往後移並裁掉超出起點的點。「資料中斷」是每 5 秒的本地計時器（`stale_after_ms`，不發請求）。`/ws` 重新連上時重新載入 latest 與目前的歷史範圍。衣夾-01 配對的空氣盒子從 `/clips` 讀，改的時候 `PATCH /clips/c1`，伺服器存好才更新畫面（`setClipAirbox`）。示範衣夾的預測方式走 `useClothesMock` 的 `setMethod`；實體衣夾的預測只用重量，衣夾詳細頁顯示預測服務狀態（`components/clothes/PredictorPanel.vue`）。
 - **即時預測**：`composables/usePrediction.ts`（來源標籤、`liveView` 算剩餘水分／已乾／收集資料中、衣物的預測模式、預測 API）。乾重在衣物詳細頁（`DryWeightPanel.vue`），紀錄頁的預測圖在 `PredictionCharts.vue`。隨機森林的進度是時間比例，畫面標「估計」，不據此說已乾。
 - **全站設定**：`composables/useSettings.ts`。localStorage `clothes-settings-cache` 只用來讓第一次畫面一致，伺服器回應後以伺服器為準。
 - **衣夾 id**：實際衣夾的 UUID 從 `/clips` 取得（`!is_demo` 而且有 `topic`），不要寫死。示範衣夾的外觀（`DEMO_LOOK`）用名稱對應。新增、編輯衣物時，同類已有同名會先在表單提示（`garmentNameTaken`）。

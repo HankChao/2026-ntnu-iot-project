@@ -11,6 +11,7 @@ import { discordPlugin } from './plugins/discord';
 import { mqttPublisher } from './services/mqtt/publisher';
 import { mqttSubscriber } from './services/mqtt/subscriber';
 import { startWeatherPoller } from './services/weather/poller';
+import { startPredictionWatch } from './services/clothes/predictionWatch';
 import { initWebSocketBroadcaster, websocket } from './ws/broadcaster';
 
 const app = createApp();
@@ -40,6 +41,9 @@ async function bootstrap() {
 
   // Store the configured CWA station every 5 minutes (skipped, with a warning, without CWA_API_KEY).
   startWeatherPoller();
+
+  // The predictor writes to the database by itself; tell open pages when what they show changed.
+  startPredictionWatch();
 
   // 4. Plugins (e.g. Discord Bot)
   pluginManager.register(discordPlugin);
