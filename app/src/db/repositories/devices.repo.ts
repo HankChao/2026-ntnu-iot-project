@@ -25,6 +25,7 @@ export async function upsertDeviceStatus(status: StatusPayload): Promise<void> {
   }
 
   const sql = dbClient.sql;
+  // Bound as text and cast in SQL: a parameter typed jsonb would be encoded again as a JSON string.
   const networkJson = JSON.stringify(status.network || {});
   const modulesJson = JSON.stringify(status.modules || {});
   const mcuFw = status.mcu_firmware || null;
@@ -32,7 +33,7 @@ export async function upsertDeviceStatus(status: StatusPayload): Promise<void> {
 
   await sql`
     INSERT INTO devices (device_id, app, version, mcu_firmware, online, last_seen, network, modules, uptime_sec, updated_at)
-    VALUES (${status.device_id}, ${status.app || 'MAPS6'}, ${status.version}, ${mcuFw}, true, ${status.timestamp}, ${networkJson}::jsonb, ${modulesJson}::jsonb, ${uptime}, NOW())
+    VALUES (${status.device_id}, ${status.app || 'MAPS6'}, ${status.version}, ${mcuFw}, true, ${status.timestamp}, ${networkJson}::text::jsonb, ${modulesJson}::text::jsonb, ${uptime}, NOW())
     ON CONFLICT (device_id) DO UPDATE SET
       version = EXCLUDED.version,
       mcu_firmware = EXCLUDED.mcu_firmware,

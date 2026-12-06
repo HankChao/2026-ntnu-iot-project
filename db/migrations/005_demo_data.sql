@@ -1,4 +1,4 @@
--- Applied automatically (idempotently) by app/src/clothes/drying.ts at startup.
+-- Applied automatically (idempotently) by app/src/db/schema/drying.schema.ts at startup.
 -- Demo data lives in the same tables with is_demo = true; lists leave it out unless asked.
 -- The composite keys keep a session, its clip and its garment all real or all demo.
 -- The demo rows themselves are written by `make seed` (app/scripts/seed-demo.ts), not here.

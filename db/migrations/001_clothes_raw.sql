@@ -1,4 +1,4 @@
--- Applied automatically (idempotently) by app/src/clothes/store.ts at startup.
+-- Applied automatically (idempotently) by app/src/db/schema/clothes.schema.ts at startup.
 -- Also usable manually when upgrading an existing PostgreSQL volume.
 CREATE TABLE IF NOT EXISTS clothes_raw (
     id BIGSERIAL PRIMARY KEY,
