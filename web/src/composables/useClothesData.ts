@@ -14,10 +14,11 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { DAY_MS, fromTaipeiInput, toTaipeiInput } from '../utils/format';
 import { onReconnect, subscribe, type ClothesRawMessage, type SensorMessage } from '../realtime/wsClient';
-import { apiFetch } from './useAuth';
+import { clothesApi, downloadClothesCsv } from '../api/clothes.api';
+import { dryingApi } from '../api/drying.api';
+import type { AirLatest, AirReading, Airbox, Field, Reading } from '../api/clothes.api';
 
-export type Field = 'hx711_raw' | 'ads1115_raw' | 'touch_raw';
-export type Reading = { id: string; timestamp: string } & Record<Field, number | null>;
+export type { AirLatest, AirReading, Airbox, Field, Reading };
 export type SensorKind = 'm1' | 'wa' | 'm3';
 export type Sensor = { key: Field; title: string; method: string; hardware: string; color: SensorKind; description: string };
 
@@ -27,9 +28,6 @@ export const SENSORS: Sensor[] = [
   { key: 'touch_raw', title: '電容感測', method: '電容法', hardware: 'ESP32-S3 Touch', color: 'm3', description: 'GPIO10 · 原始 touch 讀值' },
 ];
 
-export type AirReading = { timestamp: string; temp: number | null; humi: number | null };
-export type AirLatest = Partial<AirReading> & { device_id: string; age_ms: number | null; stale: boolean };
-export type Airbox = { device_id: string; display_name: string | null; last_reading: string | null; connected: boolean };
 
 // ---------------------------------------------------------------- live state
 const latest = ref<Reading | null>(null);
@@ -82,30 +80,16 @@ export const withClip = (params: URLSearchParams) => {
 };
 let airboxVersion = 0;  // bumps when the pairing changes, so late answers for the old box are dropped
 
-const controllers = new Set<AbortController>();
-export async function request(path: string, init: { method?: string; body?: unknown } = {}) {
-  const controller = new AbortController();
-  controllers.add(controller);
-  const timeout = setTimeout(() => controller.abort(), 5000);
-  try {
-    const response = await apiFetch(path, {
-      cache: 'no-store', signal: controller.signal, method: init.method,
-      headers: init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-    return data;
-  } finally { clearTimeout(timeout); controllers.delete(controller); }
-}
+// Reads made for the live pages; aborted when the last of them closes.
+let liveAbort = new AbortController();
+const live = () => ({ signal: liveAbort.signal });
+// The clip the requests are about (null: the server uses its first real clip).
+const clipParam = () => selectedClipId.value ?? clipSettings.value?.id ?? null;
 
 async function loadAirboxes() {
   try {
     const version = airboxVersion;
-    const [boxes, clips] = await Promise.all([
-      request(`/api/v1/clothes/airboxes?${withClip(new URLSearchParams())}`),
-      request('/api/v1/clothes/clips'),
-    ]);
+    const [boxes, clips] = await Promise.all([clothesApi.airboxes(clipParam(), live()), dryingApi.clips(false)]);
     if (!liveUsers || version !== airboxVersion) return;
     airboxes.value = boxes.airboxes; defaultAirboxId.value = boxes.default_id;
     realClips = clips.clips.filter((clip: ClipSettings) => !clip.is_demo);
@@ -127,7 +111,7 @@ function airboxChanged(id: string | null) {
 async function saveClip(patch: Partial<Pick<ClipSettings, 'airbox_id'>>) {
   try {
     if (!clipSettings.value) throw new Error('還沒有讀到衣夾資料，請稍後再試');
-    const data = await request(`/api/v1/clothes/clips/${clipSettings.value.id}`, { method: 'PATCH', body: patch });
+    const data = await dryingApi.patchClip(clipSettings.value.id, patch);
     const before = defaultAirboxId.value;
     clipSettings.value = data.clip; clipSettingError.value = '';
     if (data.clip.resolved_airbox_id !== before) airboxChanged(data.clip.resolved_airbox_id);
@@ -143,7 +127,7 @@ const setClipAirbox = (id: string) => saveClip({ airbox_id: id });
 async function loadLatest() {
   try {
     const version = airboxVersion;
-    const data = await request(`/api/v1/clothes/latest?${withClip(new URLSearchParams())}`);
+    const data = await clothesApi.latest(clipParam(), live());
     if (!liveUsers || version !== airboxVersion) return;  // the pairing changed meanwhile
     const serverTime = Date.parse(data.server_time);
     if (Number.isFinite(serverTime)) clockOffset = serverTime - Date.now();
@@ -211,9 +195,8 @@ async function loadHistory(start: Date, end: Date) {
   const id = ++historyRequest;  // ignore responses for a range the user already left
   try {
     // Over a day the server averages into buckets; about 2000 points (5 minutes over a week) is plenty for a chart.
-    const limit = end.getTime() - start.getTime() > DAY_MS ? '2016' : '5000';
-    const params = withClip(new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), limit }));
-    const data = await request(`/api/v1/clothes/history?${params}`);
+    const limit = end.getTime() - start.getTime() > DAY_MS ? 2016 : 5000;
+    const data = await clothesApi.history({ start, end, limit, clip: clipParam() }, { ...live(), timeoutMs: 10000 });
     if (!historyUsers || id !== historyRequest) return;
     range.value = { start, end };
     records.value = data.records; truncated.value = data.truncated; bucketSeconds.value = data.bucket_seconds ?? 0;
@@ -341,7 +324,7 @@ function stopIfIdle() {
   if (liveUsers) return;
   unsubscribe.forEach((off) => off()); unsubscribe = [];
   clearInterval(ageTimer);
-  controllers.forEach((controller) => controller.abort());
+  liveAbort.abort(); liveAbort = new AbortController();
 }
 
 // Follow another real clip (null = back to the first one). What is on screen for the previous clip
@@ -404,40 +387,11 @@ export function useClothesHistory() {
 export const HISTORY_MAX_MS = 2 * DAY_MS;
 export interface RawHistory { records: Reading[]; air: AirReading[]; airDeviceId: string | null; bucketSeconds: number; staleAfterMs: number }
 export async function fetchRawHistory(start: Date, end: Date, clipId?: string): Promise<RawHistory> {
-  const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString(), limit: '5000' });
-  if (clipId) params.set('clip', clipId);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await apiFetch(`/api/v1/clothes/history?${params}`, { cache: 'no-store', signal: controller.signal });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-    return { records: data.records, air: data.air?.records ?? [], airDeviceId: data.air?.device_id ?? null,
-      bucketSeconds: data.bucket_seconds ?? 0, staleAfterMs: staleAfterMs.value };
-  } catch (err) {
-    throw (err as Error).name === 'AbortError' ? new Error('伺服器沒有回應') : err;
-  } finally { clearTimeout(timeout); }
+  const data = await clothesApi.history({ start, end, limit: 5000, clip: clipId }, { timeoutMs: 15000 });
+  return { records: data.records, air: data.air?.records ?? [], airDeviceId: data.air?.device_id ?? null,
+    bucketSeconds: data.bucket_seconds ?? 0, staleAfterMs: staleAfterMs.value };
 }
 
 // CSV of raw readings (with air temperature/humidity) for [start, end]. Returns the file name and
 // row count, or 0 rows (nothing downloaded) when the range is empty.
-export async function downloadRawCsv(start: Date, end: Date, clipId?: string): Promise<{ name: string; rows: number }> {
-  const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
-  if (clipId) params.set('clip', clipId);
-  const response = await apiFetch(`/api/v1/clothes/export?${params}`, { cache: 'no-store' });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${response.status}`);
-  }
-  const blob = await response.blob();
-  const text = await blob.text();
-  let rows = -1;  // the header line is not a reading
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) rows++;
-  const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'clothes_raw.csv';
-  if (rows <= 0) return { name, rows: 0 };
-  const url = URL.createObjectURL(blob);
-  const link = Object.assign(document.createElement('a'), { href: url, download: name });
-  document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return { name, rows };
-}
+export const downloadRawCsv = (start: Date, end: Date, clipId?: string) => downloadClothesCsv(start, end, clipId);

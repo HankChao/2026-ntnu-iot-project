@@ -5,12 +5,13 @@
 // otherwise the starting estimate (source 'baseline', the garment's average drying time).
 // The pages never depend on the predictor: with it stopped or switched off everything falls back
 // to the starting estimate. Method names come from the predictor ('ekf', 'rf', or one added later).
-import { apiFetch } from './useAuth';
+import { ref } from 'vue';
+import { predictionApi } from '../api/prediction.api';
+import { onReconnect, subscribe } from '../realtime/wsClient';
 import type { Garment, Live, Session } from './useDrying';
 import { dryAtOf } from './useDrying';
 
 const MIN = 60000;
-const API = '/api/v1/clothes';
 
 // The predictor needs about ten minutes of readings (and a run) before its first prediction.
 export const COLLECTING_MIN = 12;
@@ -65,13 +66,6 @@ export function liveView(session: Session, now: number, predictionEnabled: boole
   };
 }
 
-async function get(path: string) {
-  const response = await apiFetch(`${API}${path}`, { cache: 'no-store' });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-  return data;
-}
-
 export interface PredictionPoint { at: number; method: string; shown: boolean; scenario: string | null; etaAt: number; progress: number | null; modelVersion: string | null }
 // Hours from started_at: the filtered weight so far, and the predicted weight from now on.
 export interface PredictionCurve { at: number; method: string; pastT: number[]; pastW: number[]; futureT: number[]; futureW: number[] }
@@ -79,7 +73,7 @@ export interface SessionPrediction { history: PredictionPoint[]; curve: Predicti
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export async function fetchSessionPrediction(sessionId: string): Promise<SessionPrediction> {
-  const data = await get(`/sessions/${encodeURIComponent(sessionId)}/prediction`);
+  const data = await predictionApi.session(sessionId);
   const c = data.curve;
   return {
     history: data.history.map((p: any) => ({
@@ -104,7 +98,7 @@ export interface PredictorStatus {
 }
 const time = (value: unknown) => (value ? new Date(value as string).getTime() : null);
 export async function fetchPredictorStatus(): Promise<PredictorStatus> {
-  const data = (await get('/prediction/status')).status;
+  const data = (await predictionApi.status()).status;
   const info = data.info ?? {};
   const sc = info.schedule, lt = info.last_train;
   return {
@@ -122,9 +116,50 @@ export async function fetchPredictorStatus(): Promise<PredictorStatus> {
 
 // Queues a retrain for the predictor's next run; a request still waiting is reused.
 export async function requestRetrain(): Promise<void> {
-  const response = await apiFetch(`${API}/prediction/retrain`, { method: 'POST', cache: 'no-store' });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
+  await predictionApi.retrain();
+}
+
+// ---------------------------------------------------------------- predictor status (shared)
+// One copy for every component that shows it (clip detail, settings). Loaded when the first one
+// mounts; after that only /ws `prediction_changed` (status: true, sent about once a minute while the
+// predictor runs, and when it goes offline) and reconnecting reload it. Nothing is polled.
+const predictorStatus = ref<PredictorStatus | null>(null);
+const predictorStatusError = ref('');
+const statusCheckedAt = ref(Date.now());
+let statusUsers = 0;
+let statusStops: Array<() => void> = [];
+let statusRequest = 0;
+
+export async function loadPredictorStatus() {
+  const request = ++statusRequest;
+  try {
+    const status = await fetchPredictorStatus();
+    if (request !== statusRequest) return;
+    predictorStatus.value = status;
+    predictorStatusError.value = '';
+  } catch (err) {
+    if (request === statusRequest) predictorStatusError.value = `無法讀取預測服務狀態：${(err as Error).message}`;
+  } finally {
+    if (request === statusRequest) statusCheckedAt.value = Date.now();
+  }
+}
+
+// Call from setup(); stop() from onUnmounted.
+export function usePredictorStatus() {
+  if (statusUsers++ === 0) {
+    void loadPredictorStatus();
+    statusStops = [
+      subscribe('prediction_changed', (message) => { if (message.status) void loadPredictorStatus(); }),
+      onReconnect(() => { void loadPredictorStatus(); }),
+    ];
+  }
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (--statusUsers === 0) { statusStops.forEach((s) => s()); statusStops = []; }
+  };
+  return { status: predictorStatus, error: predictorStatusError, checkedAt: statusCheckedAt, reload: loadPredictorStatus, stop };
 }
 
 export const TRAIN_REASON: Record<string, string> = { manual: '手動', daily: '每日', new_records: '新紀錄', no_model: '第一次' };

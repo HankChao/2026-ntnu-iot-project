@@ -134,12 +134,16 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 ## 前端架構（`web/src`）
 
 - **主題**：`styles/main.css` 定義深色（預設）和亮色兩組 token（`--bg --sf --tx --ac --wa …`），舊的 `--color-*` 也對應到同一組 token，所以空氣盒子頁面也會跟著換色。SVG 和 Chart.js 需要實際色碼時用 `composables/useTheme.ts` 的 `palette`；兩邊的色碼要保持一致。
+- **API 層**：所有 REST 呼叫都走 `web/src/api/`（`client.ts` 的 `apiRequest()`：預設 10 秒逾時、`AbortSignal` 取消、伺服器的錯誤訊息變成 `ApiError`；按領域分 `clothes`、`drying`、`devices`、`firmware`、`weather`、`settings`、`prediction`）。composable 和頁面不要再自己寫 `fetch`／`request()`。
 - **即時更新**：全站只有一條 `/ws`（`realtime/wsClient.ts`：`subscribe(type, handler)`、`onReconnect(handler)`，斷線 1 s → 30 s 退避重連）。不要再開新的 WebSocket，也不要加輪詢；格式和規則見 `docs/REALTIME.md`。
 - **真實資料**：`composables/useClothesData.ts`。module 層級的共用狀態，`useClothesLive()`／`useClothesHistory()` 有頁面使用時，先用 REST 載入一次 `/latest`、`/history`、`/airboxes`，之後只靠 `/ws` 的 `clothes_raw`（目前跟著的衣夾）和 `sensor`（配對的空氣盒子）更新：**沒有新讀值時數值和時間軸都不動**，有新讀值時把點接上去、時間窗往後移並裁掉超出起點的點。「資料中斷」是每 5 秒的本地計時器（`stale_after_ms`，不發請求）。`/ws` 重新連上時重新載入 latest 與目前的歷史範圍。衣夾-01 配對的空氣盒子從 `/clips` 讀，改的時候 `PATCH /clips/c1`，伺服器存好才更新畫面（`setClipAirbox`）。示範衣夾的預測方式走 `useClothesMock` 的 `setMethod`；實體衣夾的預測只用重量，衣夾詳細頁顯示預測服務狀態（`components/clothes/PredictorPanel.vue`）。
-- **即時預測**：`composables/usePrediction.ts`（來源標籤、`liveView` 算剩餘水分／已乾／收集資料中、衣物的預測模式、預測 API）。乾重在衣物詳細頁（`DryWeightPanel.vue`），紀錄頁的預測圖在 `PredictionCharts.vue`。隨機森林的進度是時間比例，畫面標「估計」，不據此說已乾。
+- **即時預測**：`composables/usePrediction.ts`（來源標籤、`liveView` 算剩餘水分／已乾／收集資料中、衣物的預測模式、預測 API 走 `api/prediction.api.ts`）。預測服務狀態是共用的 `usePredictorStatus()`（衣夾詳細頁、設定頁），晾衣中的 `live` 在 `useDrying.ts`，兩者都跟著 `/ws` 的 `prediction_changed` 重新載入，不輪詢；單筆紀錄頁跟著 `clothes_raw`／`prediction_changed`／`drying_changed` 更新。乾重在衣物詳細頁（`DryWeightPanel.vue`），紀錄頁的預測圖在 `PredictionCharts.vue`。隨機森林的進度是時間比例，畫面標「估計」，不據此說已乾。
 - **全站設定**：`composables/useSettings.ts`。localStorage `clothes-settings-cache` 只用來讓第一次畫面一致，伺服器回應後以伺服器為準。
 - **衣夾 id**：實際衣夾的 UUID 從 `/clips` 取得（`!is_demo` 而且有 `topic`），不要寫死。示範衣夾的外觀（`DEMO_LOOK`）用名稱對應。新增、編輯衣物時，同類已有同名會先在表單提示（`garmentNameTaken`）。
-- **衣夾、衣物、晾衣、紀錄**：`composables/useDrying.ts` 從 API 載入（示範開啟時帶 `?demo=include`），頁面開著時每 30 秒更新，每一筆都有 `demo`。寫入都送到伺服器，成功後重新載入；失敗時畫面不變並顯示錯誤（`actionError`）。localStorage 的 `clothes-demo-v1`、`clothes-local-v1` 已不再使用。
+- **衣夾、衣物、晾衣、紀錄**：`composables/useDrying.ts` 從 API 載入（示範開啟時帶 `?demo=include`），每一筆都有 `demo`。**不輪詢**：第一個頁面打開時載入一次；寫入成功後只重新載入那個寫入會影響的部分（例如改衣物只重載衣物）；其他分頁的寫入靠 `/ws` 的 `drying_changed` 同步；各衣夾的最新讀值和在線狀態跟著 `clothes_raw`；重新連上 `/ws` 時全部重載。紀錄預設只載最近 100 筆（總覽、示範曲線夠用），需要完整歷史的頁面（全部紀錄、衣物詳細、開始晾衣的預測）用 `useClothesMock({ fullHistory: true })` 才載到 1000 筆。寫入失敗時畫面不變並顯示錯誤（`actionError`）。
+- **空氣盒子清單**：`composables/useDevices.ts`，`GET /devices` 一次拿到每台盒子和它的最新一筆（不再逐台查 `/sensor/latest`），之後跟著 `/ws` 的 `sensor`／`status`／`online` 更新。
+- **韌體更新狀態**：`useFirmware.ts` 打開設備頁時讀一次 `/clothes/firmware`，之後收到 `firmware_update` 或重新連線才重讀。
+- **打包**：`router/index.ts` 每個頁面都是 `() => import(...)` 懶載入；Chart.js 的主題預設值在 `utils/chartTheme.ts`，只有畫圖的元件 import 它，所以首頁不會載入 Chart.js。新增用 Chart.js 的元件記得 `import '../utils/chartTheme'`。localStorage 的 `clothes-demo-v1`、`clothes-local-v1` 已不再使用。
 - **示範感測資料**（`utils/demoSensor.ts`，範本在 `constants/dryingRuns.ts`）：示範衣夾的重量、電阻、電容讀值，和總覽的示範剩餘水分，都由同一個產生器算出。範本來自 11/14～11/20 五次真實晾衣（100 kΩ 分壓，電阻先換成歐姆再用 1 MΩ 公式換回讀值；約 3 MΩ 以上是依趨勢延伸）。每筆示範晾衣有 `drying_sessions.demo_seed`，同一個種子永遠畫出同一條曲線，新的晾衣用新的種子。開始晾衣選示範衣夾時可以設定「現在乾到幾 %」，前端用種子算出要往前推多久，送 `POST /sessions` 的 `demo: { seed, elapsed_min }`（只限示範衣夾）。示範資料不寫進 `clothes_raw`，也不提供匯出。
 - **`composables/useClothesMock.ts`**：頁面讀資料的入口（`state.garments/sessions/records` 等），底下是 `useDrying.ts`。只有「不是紀錄」的示範內容留在前端：示範衣夾的外觀（晶片、IP、訊號、故障）、示範天氣、示範剩餘水分曲線、各感測法的示範誤差。
 - **真假依衣夾分**：衣夾-01 只能晾真的衣物，示範衣夾只能晾示範衣物（開始晾衣、更換衣物都照這個過濾）。實體衣夾的預計乾燥時間和剩餘水分用 `live`（沒有即時預測時是起始估計、剩餘水分 `NONE`，剛開始顯示「收集資料中」）；示範天氣的下雨提醒只套用在示範的晾衣。

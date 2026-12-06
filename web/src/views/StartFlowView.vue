@@ -127,7 +127,7 @@ import { randomSeed, tauForDryness } from '../utils/demoSensor';
 const router = useRouter();
 const { palette } = useTheme();
 useClothesLive();
-const mock = useClothesMock();
+const mock = useClothesMock({ fullHistory: true });  // every record, not just the recent ones
 const { settings } = useSettings();
 
 const LABELS = ['選衣夾', '選衣物', '確認'];

@@ -2,7 +2,7 @@
 // its current values and the 3-hour township forecast of its district. Module-level shared state,
 // refreshed every 10 minutes while a page using it is mounted.
 import { onMounted, onUnmounted, ref } from 'vue';
-import { apiFetch } from './useAuth';
+import { weatherApi } from '../api/weather.api';
 
 export interface WeatherStation { id?: string; station_id: string; station_name: string; county: string | null; town: string | null; since: string }
 
@@ -46,26 +46,11 @@ let consumers = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let latestRequest = 0;
 
-async function request(path: string, init: RequestInit = {}, timeoutMs = 15000) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await apiFetch(path, { cache: 'no-store', signal: controller.signal, ...init });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-    return data;
-  } catch (err) {
-    throw (err as Error).name === 'AbortError' ? new Error('伺服器沒有回應') : err;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
 async function load() {
   const requestId = ++latestRequest;
   loading.value = true;
   try {
-    const data = await request('/api/v1/weather/current');
+    const data = await weatherApi.current();
     if (requestId !== latestRequest) return;
     station.value = data.data.station;
     current.value = data.data.current;
@@ -85,18 +70,16 @@ async function load() {
 
 /** Stations the picker can choose from (CWA's current list). */
 export async function fetchStations(): Promise<StationOption[]> {
-  return (await request('/api/v1/weather/stations')).data;
+  return (await weatherApi.stations()).data;
 }
 
 export async function fetchStationHistory(): Promise<WeatherStation[]> {
-  return (await request('/api/v1/weather/station')).history;
+  return (await weatherApi.station()).history;
 }
 
 /** Changes the fixed station from now on; reloads the current weather on success. Throws the server's message. */
 export async function changeStation(stationId: string): Promise<void> {
-  await request('/api/v1/weather/station', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ station_id: stationId }),
-  });
+  await weatherApi.changeStation(stationId);
   await load();
 }
 
@@ -111,8 +94,7 @@ export const STORED_MAX_MS = 7 * 24 * 60 * 60000;
 
 /** What the server stored over [start, end] (at most 7 days), each row from the station in force at its time. */
 export async function fetchStoredWeather(start: Date, end: Date): Promise<{ records: StoredRecord[]; stations: WeatherStation[] }> {
-  const params = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
-  const data = await request(`/api/v1/weather/stored?${params}`);
+  const data = await weatherApi.stored(start, end);
   return { records: data.records, stations: data.stations ?? [] };
 }
 

@@ -89,7 +89,7 @@ import { clock, monthDay, shortDuration } from '../utils/format';
 
 const route = useRoute();
 const router = useRouter();
-const mock = useClothesMock();
+const mock = useClothesMock({ fullHistory: true });  // every record, not just the recent ones
 
 const garment = computed(() => mock.garmentById(String(route.params.id)));
 const activeSession = computed(() => garment.value ? mock.state.sessions.find((s) => s.garmentId === garment.value!.id) ?? null : null);

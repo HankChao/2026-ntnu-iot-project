@@ -16,6 +16,7 @@
 </template>
 
 <script setup lang="ts">
+import '../utils/chartTheme';
 import { ref, computed } from 'vue';
 import {
   Chart as ChartJS,

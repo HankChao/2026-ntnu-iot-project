@@ -25,21 +25,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { dryingApi, type Clip } from '../../composables/useDrying';
-import { fetchPredictorStatus, sourceLabel, type PredictorStatus } from '../../composables/usePrediction';
+import { sourceLabel, usePredictorStatus } from '../../composables/usePrediction';
 import { clock, monthDay } from '../../utils/format';
 
 const props = defineProps<{ clip: Clip }>();
 
-const status = ref<PredictorStatus | null>(null);
-const error = ref('');
-async function load() {
-  try { status.value = await fetchPredictorStatus(); error.value = ''; } catch (err) { error.value = `無法讀取預測服務狀態：${(err as Error).message}`; }
-}
-let timer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { void load(); timer = setInterval(() => { void load(); }, 60000); });
-onUnmounted(() => clearInterval(timer));
+// Shared with the settings page; follows /ws prediction_changed (usePrediction.ts), not polled.
+const { status, error, stop } = usePredictorStatus();
+onUnmounted(stop);
 
 const grams = ref<number | null>(props.clip.clipWeightG);
 watch(() => props.clip.clipWeightG, (value) => { grams.value = value; });

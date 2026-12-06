@@ -191,11 +191,10 @@ import { useRoute } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import RawCharts from '../components/clothes/RawCharts.vue';
 import { useRangeSelect, type Picked } from '../composables/useRangeSelect';
-import { HISTORY_WINDOW_MAX_MS, PRESETS, SENSORS, selectClip, useClothesHistory, withClip, type Field } from '../composables/useClothesData';
+import { HISTORY_WINDOW_MAX_MS, PRESETS, SENSORS, downloadRawCsv, selectClip, useClothesHistory, withClip, type Field } from '../composables/useClothesData';
 import { useClothesMock, type Method } from '../composables/useClothesMock';
 import { dryingState } from '../composables/useDrying';
 import PredictorPanel from '../components/clothes/PredictorPanel.vue';
-import { apiFetch } from '../composables/useAuth';
 import { agoText, formatRaw, formatTime, fromTaipeiInput, toTaipeiInput } from '../utils/format';
 import { dividerAt, formatOhm, ohmMax, type Divider } from '../utils/resistance';
 import { gramText, scaleAt, type Scale } from '../utils/weight';
@@ -264,22 +263,8 @@ async function downloadCsv() {
   const { start, end } = exportWindow();
   exporting.value = true; exportNotice('');
   try {
-    const params = withClip(new URLSearchParams({ start: start.toISOString(), end: end.toISOString() }));
-    const response = await apiFetch(`/api/v1/clothes/export?${params}`, { cache: 'no-store' });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      throw new Error(body?.error || `HTTP ${response.status}`);
-    }
-    const blob = await response.blob();
-    const text = await blob.text();
-    let rows = -1;  // the header line is not a reading
-    for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) rows++;
+    const { name, rows } = await downloadRawCsv(start, end, withClip(new URLSearchParams()).get('clip') ?? undefined);
     if (rows <= 0) return exportNotice('這段時間沒有資料，未下載檔案。', true);
-    const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'clothes_raw.csv';
-    const url = URL.createObjectURL(blob);
-    const link = Object.assign(document.createElement('a'), { href: url, download: name });
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
     exportNotice(`已下載 ${name}（${rows.toLocaleString()} 筆）。`);
   } catch (err) {
     exportNotice(`匯出失敗：${(err as Error).message}`, true);

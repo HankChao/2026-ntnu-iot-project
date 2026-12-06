@@ -73,9 +73,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { useSettings, type Settings } from '../../composables/useSettings';
-import { STEP_TEXT, TRAIN_REASON, fetchPredictorStatus, requestRetrain, sourceLabel, type PredictorStatus } from '../../composables/usePrediction';
+import { STEP_TEXT, TRAIN_REASON, requestRetrain, sourceLabel, usePredictorStatus, type PredictorStatus } from '../../composables/usePrediction';
 import { agoText, clock, monthDay } from '../../utils/format';
 
 const emit = defineEmits<{ status: [value: PredictorStatus | null] }>();
@@ -85,21 +85,11 @@ const when = (at: number) => `${monthDay(at)} ${clock(at)}`;
 const delayText = (m: number) => (m === 0 ? '立刻' : m % 60 === 0 ? `${m / 60} 小時後` : `${m} 分鐘後`);
 const parseNullable = (value: string) => (value === 'null' ? null : Number(value));
 
-const now = ref(Date.now());
-const status = ref<PredictorStatus | null>(null);
-const loadError = ref('');
-async function load() {
-  now.value = Date.now();
-  try { status.value = await fetchPredictorStatus(); loadError.value = ''; } catch (err) {
-    loadError.value = `無法讀取預測服務狀態：${(err as Error).message}`;
-  }
-  emit('status', status.value);
-}
-// Every 10 s while a retrain waits (the predictor runs once a minute), otherwise every 30 s.
-let timer: ReturnType<typeof setTimeout> | undefined;
-function tick() { void load().finally(() => { timer = setTimeout(tick, pending.value ? 10000 : 30000); }); }
-onMounted(tick);
-onUnmounted(() => clearTimeout(timer));
+// Shared with the clip page. Not polled: /ws prediction_changed reloads it when the predictor runs
+// (about once a minute), goes offline, or works on a retrain request (usePrediction.ts).
+const { status, error: loadError, checkedAt: now, reload: load, stop } = usePredictorStatus();
+onUnmounted(stop);
+watch(status, (value) => emit('status', value), { immediate: true });
 
 const serviceText = computed(() => !status.value ? '讀取中' : !status.value.online ? '未連線' : !status.value.enabled ? '執行中（即時預測已關閉）' : '執行中');
 const serviceTone = computed(() => !status.value?.online ? 'badge-offline' : 'badge-online');

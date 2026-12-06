@@ -184,9 +184,10 @@ const reset = () => attempt(() => dryingApi.resetDemo());
 function clearFocus() { focus.value = null; }
 
 // Call from a page's setup: it also keeps the server data fresh while the page is open.
-export function useClothesMock() {
+// fullHistory: the page lists or averages every record, not just the recent ones (useDrying).
+export function useClothesMock(options: { fullHistory?: boolean } = {}) {
   void loadSettings();
-  useDrying();
+  useDrying(options);
   return {
     state, now, weather, devices, activeClipIds, busyGarmentIds, demoEnabled, actionError, loaded: dryingState.loaded, loadError: dryingState.loadError,
     garmentById, dryCount, predictMinutes, clipStatus, clipById, methodOf, garmentNameTaken, demoSessionsOf,

@@ -1,9 +1,11 @@
 // Firmware updates for the device page.
 // Real clips go through the server (/api/v1/clothes/firmware): it stores the image, queues one job
-// per clip and follows what the clip reports. Demo clips have no device behind them, so their
-// rollout is simulated here, like the rest of their state.
+// per clip and follows what the clip reports. The page loads that state once and reloads it when the
+// server announces a change over /ws (`firmware_update`) or after the socket reconnects — no polling.
+// Demo clips have no device behind them, so their rollout is simulated here, like the rest of their state.
 import { computed, reactive, ref } from 'vue';
-import { apiFetch } from './useAuth';
+import { firmwareApi, type ServerJob } from '../api/firmware.api';
+import { onReconnect, subscribe } from '../realtime/wsClient';
 
 export type FirmwarePhase = 'offline' | 'wait' | 'down' | 'boot' | 'done' | 'failed';
 export const FIRMWARE_PHASE: Record<FirmwarePhase, string> = {
@@ -18,8 +20,6 @@ export interface FirmwareJob { id: string; name: string; to: string; phase: Firm
 export interface FirmwareTarget { id: string; name: string; online: boolean; live: boolean }
 export interface FirmwareEvent { at: number; device: string; text: string; tone: string }
 
-interface ServerJob { id: string; clip_id: string; clip_name: string; version: string; state: 'queued' | 'downloading' | 'done' | 'failed' | 'cancelled'; progress: number; detail: string | null; created_at: string; updated_at: string }
-interface ServerClip { clip_id: string; version: string }
 const serverJobs = ref<ServerJob[]>([]);
 const serverVersions = ref<Record<string, string>>({});
 const loadError = ref('');
@@ -61,50 +61,50 @@ function simStart(version: string, targets: FirmwareTarget[]) {
 const RECENT_MS = 60000;  // how long a finished job stays on its card
 const active = (job: ServerJob) => job.state === 'queued' || job.state === 'downloading';
 
+let loadId = 0;
 async function load() {
+  const id = ++loadId;
   try {
-    const res = await apiFetch('/api/v1/clothes/firmware', { cache: 'no-store' });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error);
+    const data = await firmwareApi.state();
+    if (id !== loadId) return;
     serverJobs.value = data.jobs;
-    serverVersions.value = Object.fromEntries((data.clips as ServerClip[]).map((c) => [c.clip_id, c.version]));
+    serverVersions.value = Object.fromEntries(data.clips.map((c) => [c.clip_id, c.version]));
     maxBytes.value = data.max_bytes;
     loadError.value = '';
   } catch {
-    loadError.value = '無法讀取韌體更新狀態，請檢查後端。';
+    if (id === loadId) loadError.value = '無法讀取韌體更新狀態，請檢查後端。';
   }
 }
 
-// Poll while the device page is open: quickly during an update, slowly otherwise.
+// While the device page is open: load once, then follow /ws. A finished job stays on its card for a
+// while (RECENT_MS); `clock` re-evaluates that locally, without a request.
+const clock = ref(Date.now());
 let watchers = 0;
-let pollTimer: ReturnType<typeof setTimeout> | undefined;
-function poll() {
-  pollTimer = setTimeout(async () => { await load(); if (watchers) poll(); }, serverJobs.value.some(active) ? 3000 : 15000);
-}
+let stop: Array<() => void> = [];
+let clockTimer: ReturnType<typeof setInterval> | undefined;
 function watch() {
   watchers += 1;
-  if (watchers === 1) { void load(); poll(); }
-  return () => { watchers -= 1; if (!watchers) clearTimeout(pollTimer); };
-}
-
-async function request(path: string, init: RequestInit): Promise<any> {
-  let res: Response;
-  try { res = await apiFetch(path, init); } catch { throw new Error('無法連線到伺服器'); }
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.success) throw new Error(data?.error ?? `伺服器回應 ${res.status}`);
-  return data;
+  if (watchers === 1) {
+    clock.value = Date.now();
+    void load();
+    stop = [subscribe('firmware_update', () => { void load(); }), onReconnect(() => { void load(); })];
+    clockTimer = setInterval(() => { clock.value = Date.now(); }, 5000);
+  }
+  let active = true;
+  return () => {
+    if (!active) return;
+    active = false;
+    watchers -= 1;
+    if (!watchers) { stop.forEach((off) => off()); stop = []; clearInterval(clockTimer); }
+  };
 }
 
 // Uploads the image when a real clip is among the targets, then starts both kinds of rollout.
 async function start(file: File, version: string, targets: FirmwareTarget[]) {
   const real = targets.filter((t) => t.live);
   if (real.length) {
-    const form = new FormData();
-    form.set('file', file);
-    const { image } = await request('/api/v1/clothes/firmware', { method: 'POST', body: form });
-    await request(`/api/v1/clothes/firmware/${image.id}/rollout`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clip_ids: real.map((t) => t.id) }),
-    });
+    const { image } = await firmwareApi.upload(file);
+    await firmwareApi.rollout(image.id, real.map((t) => t.id));
     await load();
   }
   simStart(version, targets.filter((t) => !t.live));
@@ -122,7 +122,7 @@ async function cancel(clipId: string) {
   }
   const job = serverJobs.value.find((j) => j.clip_id === clipId && active(j));
   if (!job) return;
-  try { await request(`/api/v1/clothes/firmware/jobs/${job.id}/cancel`, { method: 'POST' }); }
+  try { await firmwareApi.cancel(job.id); }
   catch (error) { actionError.value = (error as Error).message; }
   await load();
 }
@@ -134,7 +134,7 @@ function jobOf(clipId: string, online = true): FirmwareJob | undefined {
   const job = serverJobs.value.find((j) => j.clip_id === clipId);  // newest first
   if (!job || job.state === 'cancelled') return undefined;
   const ended = !active(job);
-  if (ended && Date.now() - new Date(job.updated_at).getTime() > (job.state === 'failed' ? 10 * RECENT_MS : RECENT_MS)) return undefined;
+  if (ended && clock.value - new Date(job.updated_at).getTime() > (job.state === 'failed' ? 10 * RECENT_MS : RECENT_MS)) return undefined;
   const phase: FirmwarePhase = job.state === 'done' ? 'done' : job.state === 'failed' ? 'failed'
     : job.state === 'queued' ? (online ? 'wait' : 'offline') : job.progress >= 100 ? 'boot' : 'down';
   return { id: job.id, name: job.clip_name, to: job.version, phase, pct: job.progress, detail: job.detail ?? '', cancellable: job.state === 'queued' };
