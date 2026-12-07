@@ -6,10 +6,10 @@
 
 | 執行順序 | Issue | 標題 | 說明 |
 | :---: | :---: | :--- | :--- |
-| **1** | [#26](https://github.com/HankChao/2026-ntnu-iot-project/issues/26) | `[Backend] 後端依 Hono 官方架構重構分層與資料庫效能優化` | Phase 1：Routes / Services / Repositories / Schema 分層 + 消除 DB N+1 與雙重查詢 |
-| **2** | [#25](https://github.com/HankChao/2026-ntnu-iot-project/issues/25) | `[Realtime] 統一單例 WebSocket 通訊與衣夾即時推送（取代高頻輪詢）` | Phase 2：後端擴充 `/ws` 事件 + 前端單例 `wsClient` + 衣夾頁有新讀值才更新 |
-| **3** | [#27](https://github.com/HankChao/2026-ntnu-iot-project/issues/27) | `[Frontend] 前端 API 層統一、消除多餘輪詢與路由懶載入優化` | Phase 3A：統一 `web/src/api/`、移除多餘輪詢、路由 Code Splitting |
-| **4** | [#28](https://github.com/HankChao/2026-ntnu-iot-project/issues/28) | `[Frontend] 空氣盒子舊頁面（DeviceDetailView / HistoryView）元件拆解與即時化` | Phase 3B：拆解破千行空氣盒子頁面為 `components/airbox/*` 並接入 WS |
+| **1** | [#26](https://github.com/HankChao/2026-ntnu-iot-project/issues/26) | `[Backend] 後端依 Hono 官方架構重構分層與資料庫效能優化` | ✅ 已完成（#31） |
+| **2** | [#25](https://github.com/HankChao/2026-ntnu-iot-project/issues/25) | `[Realtime] 統一單例 WebSocket 通訊與衣夾即時推送（取代高頻輪詢）` | ✅ 已完成（#32） |
+| **3** | [#27](https://github.com/HankChao/2026-ntnu-iot-project/issues/27) | `[Frontend] 前端 API 層統一、消除多餘輪詢與路由懶載入優化` | ✅ 已完成（#33） |
+| **4** | [#28](https://github.com/HankChao/2026-ntnu-iot-project/issues/28) | `[Frontend] 空氣盒子舊頁面（DeviceDetailView / HistoryView）元件拆解與即時化` | ✅ 已完成（#34） |
 
 ---
 
@@ -26,15 +26,15 @@
    - **Step 3 — #27**：`[Frontend] 前端 API 層統一、消除多餘輪詢與路由懶載入優化`
    - **Step 4 — #28**：`[Frontend] 空氣盒子舊頁面（DeviceDetailView / HistoryView）元件拆解與即時化`
 
-> 若你是單獨接手其中一張 Issue，請確認前置 Issue 是否已合併進 `dev`；若一次負責全部，請按 **#26 → #25 → #27 → #28** 順序，**每張 Issue 獨立開一個分支與一張 PR**，避免 PR 過大難以 review。
+> 若你是單獨接手其中一張 Issue，請確認前置 Issue 是否已合併進 `main`；若一次負責全部，請按順序**每張 Issue 獨立開一個分支與一張 PR**，避免 PR 過大難以 review。
 
 ### 2. Git 分支與 PR 流程
-一律從最新的 `dev` 分支切出 feature/refactor 分支，完成後開 PR 合併回 `dev`（**不要直接推 `dev` 或 `main`**）：
+一律從最新的 `main` 分支切出 feature/refactor 分支，完成後開 PR 合併回 `main`（不再使用 `dev` 分支，**不要直接推 `main`**）：
 
 ```bash
 git fetch origin
-git checkout dev
-git pull origin dev
+git checkout main
+git pull origin main
 # 依你負責的 Issue 命名分支，例如：
 # refactor/backend-hono-layers    (#26)
 # feat/unified-ws-clothes-raw     (#25)
@@ -66,7 +66,7 @@ cd web && bun run build
    ```bash
    git push -u origin <branch-name>
    ```
-2. 使用 `gh pr create --base dev`（或在 GitHub 網頁）開啟 Pull Request，目標分支選 **`dev`**：
+2. 使用 `gh pr create --base main`（或在 GitHub 網頁）開啟 Pull Request，目標分支選 **`main`**：
    - PR 內容第一行加上 `Closes #<Issue編號>`（合併後自動關閉對應 Issue）。
    - 簡述變更架構、效能改善點、以及上述測試／建置驗證結果。
    - 若有修改通訊協定或目錄架構，請一併更新 `AGENTS.md`（及必要時更新 `docs/`）。

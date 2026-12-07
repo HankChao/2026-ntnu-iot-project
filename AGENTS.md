@@ -125,6 +125,7 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 
 ## 規則
 
+- **Git 分支與 PR 規範**：統一從最新的 `main` 切出功能／修復分支，完成後開 PR 合併回 `main`（不再使用 `dev` 分支，不要直接 push `main`）。
 - **不得用假資料冒充真資料**。資料庫讀不到就回 503，不能改用記憶體資料或預設值假裝成功。示範資料一律以 `is_demo` 標記、API 預設排除，畫面上要加「示範」標籤（`components/clothes/DemoTag.vue`），統計只算真資料；用到示範資料的頁面，底部一定要註明。
 - **時間一律由後端加**，顯示時用台北時間。
 - 資料表用 `CREATE TABLE IF NOT EXISTS` 寫在啟動時會跑的 `ensure*Schema()` 裡，新舊資料庫都能用；同時在 `db/migrations/` 放一份 SQL。
