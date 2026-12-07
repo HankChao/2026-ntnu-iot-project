@@ -1,4 +1,4 @@
--- Applied automatically by app/src/clothes/weight.ts (ensureWeightSchema) at startup.
+-- Applied automatically by app/src/db/schema/drying.schema.ts (ensureCalibrationSchema) at startup.
 -- The HX711 calibration of a clip, from `since` on, used to show the weight in grams:
 --   grams = (hx711_raw - tare_count) / counts_per_gram
 -- Readings stay raw counts in clothes_raw.

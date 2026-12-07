@@ -1,4 +1,4 @@
--- Applied automatically by app/src/clothes/drying.ts (ensureDryingSchema) at startup.
+-- Applied automatically by app/src/db/schema/drying.schema.ts (ensureDryingSchema) at startup.
 -- Demo sessions keep the seed of their simulated sensor curves (web/src/utils/demoSensor.ts).
 ALTER TABLE drying_sessions ADD COLUMN IF NOT EXISTS demo_seed INTEGER;
 DO $$ BEGIN

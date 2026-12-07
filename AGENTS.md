@@ -141,6 +141,7 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 - **全站設定**：`composables/useSettings.ts`。localStorage `clothes-settings-cache` 只用來讓第一次畫面一致，伺服器回應後以伺服器為準。
 - **衣夾 id**：實際衣夾的 UUID 從 `/clips` 取得（`!is_demo` 而且有 `topic`），不要寫死。示範衣夾的外觀（`DEMO_LOOK`）用名稱對應。新增、編輯衣物時，同類已有同名會先在表單提示（`garmentNameTaken`）。
 - **衣夾、衣物、晾衣、紀錄**：`composables/useDrying.ts` 從 API 載入（示範開啟時帶 `?demo=include`），每一筆都有 `demo`。**不輪詢**：第一個頁面打開時載入一次；寫入成功後只重新載入那個寫入會影響的部分（例如改衣物只重載衣物）；其他分頁的寫入靠 `/ws` 的 `drying_changed` 同步；各衣夾的最新讀值和在線狀態跟著 `clothes_raw`；重新連上 `/ws` 時全部重載。紀錄預設只載最近 100 筆（總覽、示範曲線夠用），需要完整歷史的頁面（全部紀錄、衣物詳細、開始晾衣的預測）用 `useClothesMock({ fullHistory: true })` 才載到 1000 筆。寫入失敗時畫面不變並顯示錯誤（`actionError`）。localStorage 的 `clothes-demo-v1`、`clothes-local-v1` 已不再使用。
+- **空氣盒子詳細與歷史頁**：`views/DeviceDetailView.vue`、`views/HistoryView.vue` 只負責載入資料與組合元件，畫面在 `components/airbox/`：`SensorMetricsGrid`（23 項指標卡片依 `constants/metrics.ts` 的 `METRIC_GROUPS`／`METRIC_DEFINITIONS.card` 產生，CO2 超出 0–10000 顯示「暖機中」）、`DeviceHeaderCard`（改名、版本、IP、模組）、`DeviceConfigPanel`（回報頻率、上傳開關、硬體維護指令）、`HistoryFilterBar`、`MetricSelectorPanel`、`HistoryStats`。詳細頁不輪詢，訂閱 `/ws` 的 `sensor`／`status`／`online`／`command_ack`；歷史頁換盒子或日期時用 `AbortController` 取消上一個查詢。新增指標或改卡片文字改 `constants/metrics.ts`，不要在頁面手寫。
 - **空氣盒子清單**：`composables/useDevices.ts`，`GET /devices` 一次拿到每台盒子和它的最新一筆（不再逐台查 `/sensor/latest`），之後跟著 `/ws` 的 `sensor`／`status`／`online` 更新。
 - **韌體更新狀態**：`useFirmware.ts` 打開設備頁時讀一次 `/clothes/firmware`，之後收到 `firmware_update` 或重新連線才重讀。
 - **打包**：`router/index.ts` 每個頁面都是 `() => import(...)` 懶載入；Chart.js 的主題預設值在 `utils/chartTheme.ts`，只有畫圖的元件 import 它，所以首頁不會載入 Chart.js。新增用 Chart.js 的元件記得 `import '../utils/chartTheme'`。
@@ -168,4 +169,5 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 - 衣夾-01 沒在送資料時顯示離線，「開始晾衣」不能選它。沒有板子時先 `make sim`。
 - 舊資料庫的衣夾、衣物、晾衣如果還是文字 id（`c1`、`g_xxx`），app 啟動時會自動轉成 UUID（`convertTextIds()`，只跑一次，關聯和衣夾-01 的設定都保留）。
 - Bun SQL 傳字串參數給 uuid 欄位時，查詢裡要寫 `${id}::uuid`。
+- `devices.network`／`devices.modules` 以前用 `::jsonb` 寫入，被存成 JSON 字串；已改成 `::text::jsonb`，啟動時（`clothes.schema.ts`，migration 015）會把舊的字串轉回物件。前端讀這兩欄用 `utils/airbox.ts` 的 `jsonField()`。
 - 示範開關開著卻沒有任何示範資料：還沒執行過 `make seed`（或到全部晾衣紀錄頁按「建立示範資料」）。

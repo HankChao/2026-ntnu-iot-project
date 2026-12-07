@@ -1,4 +1,4 @@
--- Applied automatically by app/src/clothes/resistance.ts (ensureResistanceSchema) at startup.
+-- Applied automatically by app/src/db/schema/drying.schema.ts (ensureCalibrationSchema) at startup.
 -- The divider resistor and open-circuit ADS1115 reading of a clip, from `since` on, used to show
 -- the fabric resistance in ohms. Readings stay raw counts in clothes_raw.
 CREATE TABLE IF NOT EXISTS clip_dividers (

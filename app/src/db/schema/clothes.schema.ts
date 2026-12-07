@@ -17,7 +17,16 @@ export async function ensureClothesSchema(): Promise<void> {
     )`;
   await sql`CREATE INDEX IF NOT EXISTS clothes_raw_timestamp_idx ON clothes_raw (timestamp DESC, id DESC)`;
   await ensureAirboxNameIndex(sql);
+  await repairDeviceJson(sql);
   schemaReady.clothes = true;
+}
+
+// devices.network / devices.modules were written double-encoded (a JSON string holding the JSON) until
+// the write cast through text; turn such rows back into objects. Finds nothing once repaired.
+async function repairDeviceJson(sql: Sql) {
+  for (const column of ['network', 'modules']) {
+    await sql.unsafe(`UPDATE devices SET ${column} = (${column} #>> '{}')::jsonb WHERE jsonb_typeof(${column}) = 'string'`);
+  }
 }
 
 // Air box names must not repeat (ignoring case and surrounding spaces). If an old database already

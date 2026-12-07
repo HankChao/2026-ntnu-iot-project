@@ -1,4 +1,4 @@
--- Applied automatically (idempotently) by app/src/clothes/drying.ts at startup.
+-- Applied automatically (idempotently) by app/src/db/schema/drying.schema.ts at startup.
 -- Also usable manually when upgrading an existing PostgreSQL volume.
 CREATE TABLE IF NOT EXISTS clips (
     id TEXT PRIMARY KEY,

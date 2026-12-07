@@ -1,4 +1,4 @@
--- Applied automatically by app/src/clothes/drying.ts (ensureClipReadings) at startup.
+-- Applied automatically by app/src/db/schema/drying.schema.ts (ensureClipReadings) at startup.
 -- Each clip is identified by its ESP32's Wi-Fi MAC and publishes on clothes/<device_id>/raw.
 ALTER TABLE clips ADD COLUMN IF NOT EXISTS device_id TEXT;
 DO $$ BEGIN

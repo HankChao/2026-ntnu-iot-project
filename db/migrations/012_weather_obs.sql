@@ -1,7 +1,7 @@
--- Applied automatically (idempotently) by app/src/weather/store.ts at startup.
+-- Applied automatically (idempotently) by app/src/db/schema/weather.schema.ts at startup.
 -- Also usable manually when upgrading an existing PostgreSQL volume.
 -- CWA observations of the fixed station (weather_stations, set on the web page), stored every 5 minutes
--- by app/src/weather/poller.ts, plus hourly CODiS rows imported with app/scripts/import-codis.ts.
+-- by app/src/services/weather/poller.ts, plus hourly CODiS rows imported with app/scripts/import-codis.ts.
 -- observed_at is CWA's observation time; rain_day_mm is the total since 00:00 Taipei time.
 -- Only what matters for drying is kept: no wind direction, pressure, gust, UV, 10-minute rain or raw JSON.
 CREATE TABLE IF NOT EXISTS weather_obs (
