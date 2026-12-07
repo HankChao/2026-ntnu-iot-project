@@ -3,12 +3,24 @@
 import { dbClient } from '../db/client';
 
 type Def = { default: unknown; valid: (value: unknown) => boolean };
+const intIn = (value: unknown, min: number, max: number) => Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
 export const SETTING_DEFS = {
   // Matches the front end's original default: demo data shown until turned off.
   demo_data: { default: true, valid: (value: unknown) => typeof value === 'boolean' },
+  // Live predictions from the predictor service (livePrediction.ts). Off: every session shows the
+  // starting estimate (predicted_min), whether or not the predictor is running.
+  prediction_enabled: { default: true, valid: (value: unknown) => typeof value === 'boolean' },
+  // Automatic retraining of the predictor's random forest, read by the predictor every run.
+  // Hour of the day (Taipei) for the daily retrain, or null for none.
+  predict_retrain_hour: { default: null, valid: (value: unknown) => value === null || intIn(value, 0, 23) },
+  // Minutes after a new valid record before retraining, or null for none. Both default to off: retrain by hand.
+  predict_retrain_delay_min: { default: null, valid: (value: unknown) => value === null || intIn(value, 0, 1440) },
 } satisfies Record<string, Def>;
 export type SettingKey = keyof typeof SETTING_DEFS;
-export type Settings = { demo_data: boolean };
+export type Settings = {
+  demo_data: boolean; prediction_enabled: boolean;
+  predict_retrain_hour: number | null; predict_retrain_delay_min: number | null;
+};
 
 const settingsState = { schemaReady: false };
 

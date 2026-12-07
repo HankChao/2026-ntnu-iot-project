@@ -9,7 +9,9 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 | 目錄 | 內容 |
 | --- | --- |
 | `app/` | 後端：Bun + Hono + `Bun.sql`（PostgreSQL）+ mqtt.js。入口 `app/src/index.ts` |
-| `app/src/clothes/` | 衣夾資料：`validation.ts`（MQTT 內容檢查）、`ingest.ts`、`store.ts`（建表、查詢、CSV、空氣盒子對應）、`drying.ts`（衣夾設定、衣物庫、晾衣）、`prediction.ts`（乾燥預測）、`weight.ts`／`resistance.ts`（重量公克、布料電阻換算）、`demo.ts`（示範資料內容、`make seed`、重設） |
+| `app/src/clothes/` | 衣夾資料：`validation.ts`（MQTT 內容檢查）、`ingest.ts`、`store.ts`（建表、查詢、CSV、空氣盒子對應）、`drying.ts`（衣夾設定、衣物庫、晾衣）、`prediction.ts`（起始估計）、`livePrediction.ts`（即時預測的表與 `live`）、`dryWeight.ts`（衣物乾重）、`weight.ts`／`resistance.ts`（重量公克、布料電阻換算）、`demo.ts`（示範資料內容、`make seed`、重設） |
+| `predictor/` | 選用的乾燥預測服務（Python 3.13 + uv）：每 60 秒標註、訓練、預測，寫回 PostgreSQL。compose `profiles: [predict]`。演算法 import `clothes_predict/src/clothes_predict`。說明在 `docs/PREDICTION.md` |
+| `clothes_predict/` | 預測實驗（scripts、out）與演算法核心（`src/clothes_predict`：EKF、特徵、標註規則、換算），`predictor/` 用 uv path 依賴共用同一份 |
 | `app/src/weather/` | 中央氣象署：`cwa.ts`（觀測抓取、解析、快取）、`forecast.ts`（鄉鎮預報）、`store.ts`（`weather_obs`、`weather_stations` 表、換站紀錄、CSV 配對 `attachOutdoor`）、`poller.ts`（每 5 分鐘檢查一次，存固定測站約每 10 分鐘一筆的觀測）、`codis.ts`（CODiS 逐時 CSV 解析）。API 在 `routes/weather.ts` |
 | `app/src/settings/` | 全站設定 `app_settings`（key → JSON，白名單在 `SETTING_DEFS`） |
 | `app/src/routes/` | API，掛在 `/api/v1`。衣夾相關的在 `clothes.ts`、`drying.ts`，全站設定在 `settings.ts` |
@@ -42,14 +44,20 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - **ID 與名稱**：衣夾、衣物、晾衣的 id 都是 PostgreSQL 產生的 UUID（`gen_random_uuid()`），程式不自己產生 id，人只填名稱。路徑上的 id 不是 UUID 回 404，body 裡的回 400。
   - 名稱在真資料之間不能重複、在示範資料之間也不能重複（真的和示範的可以同名），忽略大小寫和頭尾空白，存的時候會先 trim。重複回 409。
   - 空氣盒子的 id 維持 MAC（盒子用它發 MQTT），但名稱 `display_name` 也不能重複。
-- 衣夾設定：`GET /clips`、`PATCH /clips/:id`（`name`、`airbox_id`、`predict_method`）、`DELETE /clips/:id`（只能刪示範衣夾）。`clips.device_id` 是衣夾的裝置 id；API 回的 `topic`、`online`、`last_reading`、`latest`（最新一筆讀值）都是每支衣夾各自的。`clothes_raw.clip_id` 記每筆讀值是哪支衣夾的，`/latest`、`/history`、`/export` 用 `?clip=` 選衣夾（預設第一支實體衣夾）。
+- 衣夾設定：`GET /clips`、`PATCH /clips/:id`（`name`、`airbox_id`、`predict_method`、`clip_weight_g`）、`DELETE /clips/:id`（只能刪示範衣夾）。`clips.device_id` 是衣夾的裝置 id；API 回的 `topic`、`online`、`last_reading`、`latest`（最新一筆讀值）都是每支衣夾各自的。`clothes_raw.clip_id` 記每筆讀值是哪支衣夾的，`/latest`、`/history`、`/export` 用 `?clip=` 選衣夾（預設第一支實體衣夾）。
 - 電阻換算（`resistance.ts`，表 `clip_dividers`）：衣夾照樣只送 ADS1115 原始計數，換成歐姆時用「分壓電阻」和「開路讀值」（兩電極之間什麼都沒夾時的讀值）。`Rx = (R ∥ R_in) · count / (open − count)`，`R_in` 是 ADS1115 的輸入阻抗（6.6 MΩ）；讀值超過開路的 97% 算開路，顯示「> 上限」。每筆設定有生效時間 `since`，舊資料用當時的電阻換算。`/clips` 回 `dividers`；`POST /clips/:id/dividers`（`divider_ohm`、`open_count`、`since`，只限實體衣夾）、`DELETE /clips/:id/dividers/:dividerId`。CSV 多一欄 `ads1115_ohm`（沒設定或開路時留空）。前端的同一份公式在 `web/src/utils/resistance.ts`，兩邊要一致。
 - 重量換算（`weight.ts`，表 `clip_scales`）：衣夾只送 HX711 原始計數，換成公克用「空勾讀值」`tare_count`（什麼都沒掛時的讀值）和「每克讀值」`counts_per_gram`：`重量 g = (hx711_raw − tare_count) / counts_per_gram`（可以是負的係數，不能是 0）。跟電阻一樣每筆有 `since`。`/clips` 回 `scales`；`POST /clips/:id/scales`（`tare_count`、`counts_per_gram`、`since`，只限實體衣夾）、`DELETE /clips/:id/scales/:scaleId`。CSV 多一欄 `hx711_g`（一位小數，沒設定時留空）。前端公式在 `web/src/utils/weight.ts`，兩邊要一致；示範衣夾用 `demoScales()`（每克 393.2）。
 - **兩個公式的說明、推導和衣夾-01 的校正數值（2026-11-25：空勾 105836、每克 393.2）在 `docs/SENSOR-FORMULAS.md`**，改公式時一起更新。
 - 衣物庫：`GET/POST /garments`（可帶 `is_demo`；列表有 `dry_count`、`session_count`、`busy`）、`PATCH /garments/:id`、`DELETE /garments/:id`（只要還有任何晾衣，含晾衣中，就回 409，要先刪除紀錄或移到其他衣物）。
 - 晾衣：`GET /sessions/active`、`POST /sessions`（`garment_id` 或新的 `garment` 擇一）、`PATCH /sessions/:id/garment`、`POST /sessions/:id/end`（`dry`／`early`／`cancel`，cancel 會刪掉）、`GET /sessions?start&end&limit`（已結束的紀錄和 `total`）。
 - 單筆紀錄：`GET /sessions/:id`（晾衣中或已結束）、`PATCH /sessions/:id`（只限已結束：`garment_id`、`started_at`、`ended_at`；衣物要同為真/示範，時間要開始早於結束、不晚於現在、最長 48 小時，`dry` 紀錄重算 `actual_min`，`predicted_min` 保留當時的值）、`DELETE /sessions/:id`（只限已結束；晾衣中用 end `cancel`）。
-- 預測（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。
+- 起始估計（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。開始晾衣時存成 `predicted_min`，也是即時預測的後備。
+- 即時預測（`livePrediction.ts`，詳見 `docs/PREDICTION.md`）：
+  - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`，以及 `predictor_requests` 的 `started_at`/`done_at`/`result`；**表由 app 的 `ensurePredictionSchema()` 建立**（migration 014），predictor 不建表、只寫這些、不碰示範資料。
+  - 晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`。最新預測超過 5 分鐘、`prediction_enabled` 關閉或示範紀錄時 `source = 'baseline'`、`eta_at` = 起始估計。網站**不能依賴**預測服務。
+  - `GET /sessions/:id/prediction`（預測歷史與 EKF 曲線）、`GET /prediction/status`、`POST /prediction/retrain`（排手動重新訓練，等待中的沿用）、`POST/DELETE /garments/:id/dry-weight`（`source: clip` 讀衣夾目前重量，或 `manual` 克數 + `clip_weight_g`）。衣物列表多 `dry_weight_g`、`dry_weight_source`、`dry_weight_at`、`valid_records`。
+  - 改紀錄時間會刪掉它的 `session_labels`，讓 predictor 重標。
+  - 方法在 `predictor/predictor.yaml` 的 `chain`（依序嘗試）與 `shadow`（只存不顯示）切換；新增方法在 `predictor/src/predictor/methods/` 實作並註冊，網站不用改。
 - **示範資料**：和真資料存在同一組表（`clips`、`garments`、`drying_sessions`），以 `is_demo = true` 標記。
   - 列表 API 預設**不回傳**示範資料，要帶 `?demo=include`；每一筆都有 `is_demo`。
   - 複合 FK `(clip_id, is_demo)`、`(garment_id, is_demo)` 保證一筆晾衣和它的衣夾、衣物同為真或同為示範；混用時 API 回 400。
@@ -75,7 +83,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 天氣圖表 `components/weather/WeatherChart.vue`（戶外天氣頁、單筆晾衣紀錄頁最下面）讀 `/stored`，時間軸和感測曲線共用 `utils/timeAxis.ts`。
 
 ### 全站設定（`/api/v1/settings`）
-`GET`、`PATCH`。目前只有 `demo_data`（預設 `true`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
+`GET`、`PATCH`。`demo_data`（預設 `true`）、`prediction_enabled`（即時預測，預設 `true`）、`predict_retrain_hour`（0–23/null）、`predict_retrain_delay_min`（0–1440/null；兩者預設 null = 不自動訓練，優先於 `predictor.yaml`），未知 key 回 400。寫 JSONB 時參數要用 `${JSON.stringify(v)}::text::jsonb`：直接 `::jsonb` 的話 Bun 會再編碼一次，存成 JSON 字串。
 
 ## 指令
 
@@ -94,6 +102,8 @@ make seed        # 寫入示範資料（衣夾-02～06、衣物、晾衣紀錄�
 make check       # MQTT 帳密是否正確、哪些裝置被拒絕
 make weather-check   # 用 CWA_API_KEY 抓一次，印出固定測站的解析結果與鄉鎮預報（不寫資料庫）
 make weather-import f=檔案.csv station=466920 name=臺北   # 匯入 CODiS 逐時 CSV
+make up-predict  # 啟動選用的預測服務（停用：docker compose stop predictor）；make predict-once / predict-train
+make test-predict   # 預測服務 pytest（本機需要 uv）
 make smoke       # 整合測試，需要 tools/config.json，會寫入測試資料
 ```
 
@@ -110,13 +120,14 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
 ## 前端架構（`web/src`）
 
 - **主題**：`styles/main.css` 定義深色（預設）和亮色兩組 token（`--bg --sf --tx --ac --wa …`），舊的 `--color-*` 也對應到同一組 token，所以空氣盒子頁面也會跟著換色。SVG 和 Chart.js 需要實際色碼時用 `composables/useTheme.ts` 的 `palette`；兩邊的色碼要保持一致。
-- **真實資料**：`composables/useClothesData.ts`。module 層級的共用狀態，`useClothesLive()`／`useClothesHistory()` 只在有頁面使用時才輪詢。衣夾-01 配對的空氣盒子從 `/clips` 讀，改的時候 `PATCH /clips/c1`，伺服器存好才更新畫面（`setClipAirbox`）。各衣夾的預測方式走 `useClothesMock` 的 `setMethod`。
+- **真實資料**：`composables/useClothesData.ts`。module 層級的共用狀態，`useClothesLive()`／`useClothesHistory()` 只在有頁面使用時才輪詢。衣夾-01 配對的空氣盒子從 `/clips` 讀，改的時候 `PATCH /clips/c1`，伺服器存好才更新畫面（`setClipAirbox`）。示範衣夾的預測方式走 `useClothesMock` 的 `setMethod`；實體衣夾的預測只用重量，衣夾詳細頁顯示預測服務狀態（`components/clothes/PredictorPanel.vue`）。
+- **即時預測**：`composables/usePrediction.ts`（來源標籤、`liveView` 算剩餘水分／已乾／收集資料中、衣物的預測模式、預測 API）。乾重在衣物詳細頁（`DryWeightPanel.vue`），紀錄頁的預測圖在 `PredictionCharts.vue`。隨機森林的進度是時間比例，畫面標「估計」，不據此說已乾。
 - **全站設定**：`composables/useSettings.ts`。localStorage `clothes-settings-cache` 只用來讓第一次畫面一致，伺服器回應後以伺服器為準。
 - **衣夾 id**：實際衣夾的 UUID 從 `/clips` 取得（`!is_demo` 而且有 `topic`），不要寫死。示範衣夾的外觀（`DEMO_LOOK`）用名稱對應。新增、編輯衣物時，同類已有同名會先在表單提示（`garmentNameTaken`）。
 - **衣夾、衣物、晾衣、紀錄**：`composables/useDrying.ts` 從 API 載入（示範開啟時帶 `?demo=include`），頁面開著時每 30 秒更新，每一筆都有 `demo`。寫入都送到伺服器，成功後重新載入；失敗時畫面不變並顯示錯誤（`actionError`）。localStorage 的 `clothes-demo-v1`、`clothes-local-v1` 已不再使用。
 - **示範感測資料**（`utils/demoSensor.ts`，範本在 `constants/dryingRuns.ts`）：示範衣夾的重量、電阻、電容讀值，和總覽的示範剩餘水分，都由同一個產生器算出。範本來自 11/14～11/20 五次真實晾衣（100 kΩ 分壓，電阻先換成歐姆再用 1 MΩ 公式換回讀值；約 3 MΩ 以上是依趨勢延伸）。每筆示範晾衣有 `drying_sessions.demo_seed`，同一個種子永遠畫出同一條曲線，新的晾衣用新的種子。開始晾衣選示範衣夾時可以設定「現在乾到幾 %」，前端用種子算出要往前推多久，送 `POST /sessions` 的 `demo: { seed, elapsed_min }`（只限示範衣夾）。示範資料不寫進 `clothes_raw`，也不提供匯出。
 - **`composables/useClothesMock.ts`**：頁面讀資料的入口（`state.garments/sessions/records` 等），底下是 `useDrying.ts`。只有「不是紀錄」的示範內容留在前端：示範衣夾的外觀（晶片、IP、訊號、故障）、示範天氣、示範剩餘水分曲線、各感測法的示範誤差。
-- **真假依衣夾分**：衣夾-01 只能晾真的衣物，示範衣夾只能晾示範衣物（開始晾衣、更換衣物都照這個過濾）。衣夾-01 的預計乾燥時間用伺服器的 `predicted_min`，剩餘水分還沒有，顯示 `NONE`；示範天氣的下雨提醒只套用在示範的晾衣。
+- **真假依衣夾分**：衣夾-01 只能晾真的衣物，示範衣夾只能晾示範衣物（開始晾衣、更換衣物都照這個過濾）。實體衣夾的預計乾燥時間和剩餘水分用 `live`（沒有即時預測時是起始估計、剩餘水分 `NONE`，剛開始顯示「收集資料中」）；示範天氣的下雨提醒只套用在示範的晾衣。
 - **示範資料開關**：設定頁的「示範資料」（存在伺服器的 `demo_data`，所有瀏覽器一樣；伺服器存好才切換，失敗會顯示錯誤）。開啟時真的和示範的混在一起顯示並加標籤；關閉時只有真的。
 - **總覽版面規則**（`views/OverviewView.vue`）：
   - 桌機（寬 ≥ 901px、高 ≥ 600px）「往下查看更多」以上固定在一個畫面內；字級、間距用 `clamp(rem, vh, rem)` 隨高度縮放，太高的面板在右欄內捲動。

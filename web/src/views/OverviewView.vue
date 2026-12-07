@@ -40,7 +40,7 @@
               <div class="tiles">
                 <div class="tile tile--dry">
                   <span class="tile-main">
-                    <span class="label">預計乾燥時間</span>
+                    <span class="label label-row">預計乾燥時間<span v-if="!cur.session.demo" class="src" :class="`src--${cur.source}`">{{ cur.sourceText }}</span></span>
                     <span class="num big">{{ cur.dryText }}</span>
                   </span>
                   <button type="button" class="tile-more" aria-label="查看剩餘時間與已晾時間" title="剩餘時間、已晾時間" @click="timeDialog?.showModal()">
@@ -48,8 +48,9 @@
                   </button>
                 </div>
                 <div class="tile">
-                  <span class="label">剩餘水分</span>
+                  <span class="label label-row">剩餘水分<span v-if="cur.estimated" class="src">估計</span></span>
                   <span v-if="cur.moist != null" class="num big">{{ cur.moist }}<small> %</small></span>
+                  <span v-else-if="cur.collecting" class="big muted">收集資料中</span>
                   <span v-else class="num big muted">NONE</span>
                 </div>
                 <div v-for="t in airTiles" :key="t.label" class="tile">
@@ -92,7 +93,7 @@
             <!-- end -->
             <div v-else-if="panel === 'end'" class="card-panel">
               <h2 class="ellipsis" :title="cur.garment.name">結束晾衣：{{ cur.garment.name }}</h2>
-              <button type="button" class="choice" @click="finish('dry')"><strong>已乾，收衣</strong><span>記錄結束時間，並更新這件衣物的平均乾燥時間</span></button>
+              <button type="button" class="choice" @click="finish('dry')"><strong>已乾，收衣</strong><span>記錄結束時間，這次紀錄會用來改善之後的預測</span></button>
               <button type="button" class="choice" @click="finish('early')"><strong>還沒乾，先收起來</strong><span>例如要下雨。保留紀錄，但不列入預測準確度</span></button>
               <button type="button" class="choice warn" @click="finish('cancel')"><strong class="wa-tx">取消這次晾衣</strong><span>開錯了，刪除這筆紀錄</span></button>
               <button type="button" class="ui-btn ui-btn--ghost start" @click="closePanel">返回</button>
@@ -141,19 +142,19 @@
       <section v-if="cur" class="panel">
         <div class="curve-head">
           <h2 class="ellipsis" :title="cur.garment.name">乾燥曲線 · {{ cur.garment.name }}</h2>
-          <div class="legend" :style="{ visibility: cur.moist != null ? 'visible' : 'hidden' }" :aria-hidden="cur.moist == null">
+          <div class="legend" :style="{ visibility: cur.session.demo ? 'visible' : 'hidden' }" :aria-hidden="!cur.session.demo">
             <span><i class="sw solid"></i>實測</span>
             <span><i class="sw dash"></i>預測</span>
             <span><i class="sw thr"></i>乾燥門檻</span>
           </div>
         </div>
-        <div v-if="cur.moist != null" class="curve-scroll">
+        <div v-if="cur.session.demo && cur.moist != null" class="curve-scroll">
           <DryingCurve :started-at="cur.session.startedAt" :now="mock.now.value" :moist-now="cur.moist" :dry-time="cur.dryTime"
             :moist-at="cur.session.demo ? moistureCurve(cur.session) : undefined" />
         </div>
         <div v-else class="no-curve">
-          <p>{{ cur.clip.name }} 的剩餘水分尚未實作，目前沒有乾燥曲線；預計乾燥時間是依這件衣物過去的乾燥時間（沒有紀錄時用材質）估算。三個感測器的原始值曲線可以到衣夾詳細查看。</p>
-          <router-link :to="`/clips/${cur.clip.id}`" class="ui-btn">查看原始值曲線</router-link>
+          <p>{{ curveNote }}</p>
+          <router-link :to="`/sessions/${cur.session.id}`" class="ui-btn">查看重量曲線與預測</router-link>
         </div>
       </section>
 
@@ -177,8 +178,8 @@
         </section>
       </div>
 
-      <p v-if="mock.demoEnabled.value" class="demo-note">標了「示範」的衣物與晾衣是示範資料，剩餘水分、乾燥曲線與降雨時間為模擬；戶外溫濕度來自氣象署。衣夾-01 的晾衣、衣物與紀錄是實際資料，存在伺服器；它的預計乾燥時間依這件衣物過去的乾燥時間估算，剩餘水分尚未實作。空氣盒子溫濕度為實際資料。可在設定關閉示範資料。</p>
-      <p v-else class="demo-note">衣物與晾衣紀錄存在伺服器；預計乾燥時間依這件衣物過去的乾燥時間估算（第一次晾用材質預設值）。空氣盒子與氣象署戶外溫濕度為實際資料；剩餘水分與降雨預測尚未實作。</p>
+      <p v-if="mock.demoEnabled.value" class="demo-note">標了「示範」的衣物與晾衣是示範資料，剩餘水分、乾燥曲線與降雨時間為模擬；戶外溫濕度來自氣象署。實體衣夾的晾衣、衣物與紀錄是實際資料：{{ realNote }}空氣盒子溫濕度為實際資料。可在設定關閉示範資料。</p>
+      <p v-else class="demo-note">衣物與晾衣紀錄存在伺服器。{{ realNote }}空氣盒子與氣象署戶外溫濕度為實際資料；降雨預測尚未實作。</p>
     </div>
 
     <dialog ref="timeDialog" class="ov-dialog" aria-labelledby="ov-time-title" @click="onBackdrop">
@@ -246,6 +247,8 @@ import { BASE_MINUTES, SHAPES, type Material } from '../constants/garments';
 import { useTheme } from '../composables/useTheme';
 import { useClothesLive } from '../composables/useClothesData';
 import { dryAt, moistureAt, moistureCurve, useClothesMock } from '../composables/useClothesMock';
+import { liveView } from '../composables/usePrediction';
+import { useSettings } from '../composables/useSettings';
 import { useOutdoorWeather } from '../composables/useOutdoorWeather';
 import { DAY_MS, TAIPEI_MS, clock, dayLabel, formatAir, minutesText, shortDuration } from '../utils/format';
 
@@ -255,22 +258,27 @@ const mock = useClothesMock();
 const { weather: demoWeather, busyGarmentIds, dryCount, garmentById, clipById } = mock;
 const { station: weatherStation, current: outdoor, loaded: weatherLoaded, error: weatherError } = useOutdoorWeather();
 const MIN = 60000;
+const { settings } = useSettings();
 
 const items = computed(() => mock.state.sessions.flatMap((session) => {
   const garment = garmentById(session.garmentId);
   const clip = clipById(session.clipId);
   if (!garment || !clip) return [];
   const t = mock.now.value;
-  // Every session has a predicted drying time from the server (this garment's average, or the
-  // material default). Remaining moisture is only simulated for demo sessions; the real clip has
-  // no moisture estimate yet, so it shows NONE instead of a demo number.
-  const moist = session.demo ? moistureAt(session, t) : null;
-  const dryTime = dryAt(session);
-  const done = moist != null && (moist <= 5 || dryTime <= t);
-  // Without a moisture reading the real clip cannot tell it is dry; past the estimate it only says so.
-  const overdue = moist == null && dryTime <= t;
+  // Demo sessions: simulated moisture and the stored estimate. Real sessions: the live prediction
+  // (usePrediction.ts), or the starting estimate while the predictor has none.
+  let moist: number | null, dryTime: number, done: boolean, overdue: boolean;
+  let estimated = false, collecting = false, source = 'baseline', sourceText = '';
+  if (session.demo) {
+    moist = moistureAt(session, t);
+    dryTime = dryAt(session);
+    done = moist <= 5 || dryTime <= t;
+    overdue = false;
+  } else {
+    ({ moist, dryTime, done, overdue, estimated, collecting, source, sourceText } = liveView(session, t, settings.prediction_enabled));
+  }
   return [{
-    session, garment, clip, moist, dryTime,
+    session, garment, clip, moist, dryTime, estimated, collecting, source, sourceText,
     dryText: done ? '已乾' : clock(dryTime),
     remainText: done ? '已乾，可以收了' : overdue ? '已超過預計時間，請確認' : `約 ${minutesText((dryTime - t) / MIN)}`,
     elapsedText: minutesText((t - session.startedAt) / MIN),
@@ -338,6 +346,23 @@ async function finish(how: 'dry' | 'early' | 'cancel') {
   if (!cur.value) return;
   if (await mock.endSession(cur.value.session.id, how)) closePanel();
 }
+
+// Real sessions have no moisture curve here; the weight curve with the prediction is on the record page.
+const curveNote = computed(() => {
+  const c = cur.value;
+  if (!c) return '';
+  if (c.source === 'baseline') return c.collecting
+    ? '剛開始晾，預測服務收集約 10 分鐘的重量資料後，預計乾燥時間和剩餘水分會改成依感測資料即時更新。'
+    : settings.prediction_enabled
+      ? '目前沒有即時預測（預測服務沒有在執行，或這支衣夾沒有重量校正），預計乾燥時間是依這件衣物過去的乾燥時間（沒有紀錄時用材質）的起始估計。'
+      : '即時預測已在設定關閉，預計乾燥時間是依這件衣物過去的乾燥時間（沒有紀錄時用材質）的起始估計。';
+  return c.estimated
+    ? '這件衣物還沒有紀錄也沒量乾重，預計乾燥時間由模型估算，剩餘水分是依時間推算的估計值。到衣物詳細頁量乾重，之後會更準。'
+    : '預計乾燥時間和剩餘水分由重量即時推算（EKF），每分鐘更新。';
+});
+const realNote = computed(() => settings.prediction_enabled
+  ? '預計乾燥時間與剩餘水分由預測服務依重量即時更新，預測服務沒有資料時用這件衣物過去的乾燥時間估算。'
+  : '即時預測已關閉，預計乾燥時間依這件衣物過去的乾燥時間估算（第一次晾用材質預設值）。');
 
 const alerts = computed(() => {
   const c = cur.value;
@@ -442,6 +467,10 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .push { margin-left: auto; }
 .name { font-size: 3rem; font-weight: 900; line-height: 1.15; }
 .label { display: block; font-size: 0.9375rem; color: var(--mu); }
+.label-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; }
+/* Where the prediction comes from: a small fixed-height tag, so the tile never changes height. */
+.src { flex: 0 0 auto; padding: 0 8px; border-radius: 999px; font-size: 0.75rem; line-height: 1.5; color: var(--tx2); border: 1px solid var(--bd2); }
+.src--ekf { color: var(--ac); border-color: var(--ac); }
 /* Every tile keeps one line and a fixed line height whatever the data is, so switching
    garments never moves the layout (NONE / 無數據 use the same size as real values). */
 .tile--dry { display: flex; align-items: center; gap: 8px; }

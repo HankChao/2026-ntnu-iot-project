@@ -62,6 +62,10 @@
               {{ health.services?.mqtt_publisher === 'connected' ? '已連線' : '中斷' }}
             </span>
           </div>
+          <div class="service-item">
+            <span>乾燥預測服務 (Predictor)</span>
+            <span :class="['badge', predictorStatus?.online ? 'badge-online' : 'badge-offline']" :title="predictorTitle">{{ predictorText }}</span>
+          </div>
         </div>
       </div>
 
@@ -110,21 +114,63 @@
           </div>
         </div>
       </div>
+
+      <!-- Drying prediction: the switch, and the predictor's models, retraining and errors -->
+      <div class="card card--wide">
+        <h3 class="section-title">乾燥預測</h3>
+        <label class="switch-row" for="predict-switch">
+          <span>依感測資料即時預測乾燥時間</span>
+          <input id="predict-switch" class="switch" type="checkbox" role="switch" :checked="settings.prediction_enabled" :disabled="savingPredict"
+            @change="togglePredict($event.target as HTMLInputElement)" />
+        </label>
+        <p class="switch-note">
+          {{ settings.prediction_enabled
+            ? '預測服務每分鐘依重量更新實體衣夾的預計乾燥時間與剩餘水分（有紀錄或量過乾重用 EKF，其他用模型估算）。預測服務沒有在執行時自動改用起始估計。'
+            : '已關閉：全站只用起始估計（這件衣物過去的乾燥時間，第一次晾用材質預設值）。預測服務不再寫入預測，但仍會標註紀錄、訓練模型。' }}
+        </p>
+        <p v-if="predictError" class="ui-note ui-note--error" role="alert">{{ predictError }}</p>
+        <p class="switch-note muted">預測服務是選用的 Docker 服務（make up-predict 啟動，docker compose stop predictor 停止）。說明見 docs/PREDICTION.md。</p>
+        <PredictionSettings @status="predictorStatus = $event" />
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { computed, ref, onMounted } from 'vue';
 import { useClothesMock } from '../composables/useClothesMock';
 import { useSettings } from '../composables/useSettings';
 import { apiFetch } from '../composables/useAuth';
 import StationDialog from '../components/weather/StationDialog.vue';
+import PredictionSettings from '../components/settings/PredictionSettings.vue';
+import type { PredictorStatus } from '../composables/usePrediction';
 import { fetchStationHistory, useOutdoorWeather, type WeatherStation } from '../composables/useOutdoorWeather';
 import { formatTime } from '../utils/format';
 
 const { demoEnabled, setDemoEnabled } = useClothesMock();
-const { settingsError } = useSettings();
+const { settings, settingsError, saveSettings } = useSettings();
+// Shared with the prediction card (it polls the status), shown in the health list too.
+const predictorStatus = ref<PredictorStatus | null>(null);
+const predictorText = computed(() => {
+  const s = predictorStatus.value;
+  if (!s) return '讀取中';
+  if (!s.online) return s.updatedAt ? '中斷' : '未啟動';
+  return Object.keys(s.errors).length ? '執行中（有錯誤）' : '執行中';
+});
+const predictorTitle = computed(() => predictorStatus.value?.online === false
+  ? '選用服務：沒有它網站用起始估計。啟動：make up-predict' : undefined);
+const savingPredict = ref(false);
+const predictError = ref('');
+async function togglePredict(input: HTMLInputElement) {
+  const wanted = input.checked;
+  savingPredict.value = true; predictError.value = '';
+  try { await saveSettings({ prediction_enabled: wanted }); } catch (err) {
+    predictError.value = (err as Error).message;
+  } finally {
+    savingPredict.value = false;
+    input.checked = settings.prediction_enabled;
+  }
+}
 const saving = ref(false);
 const demoError = ref('');
 
@@ -192,6 +238,8 @@ onMounted(() => {
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   gap: 20px;
 }
+
+.card--wide { grid-column: 1 / -1; }
 
 .section-title {
   font-size: 1rem;

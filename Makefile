@@ -9,7 +9,7 @@ TC_DIR      := $(HOME)/.cache/iot-server-typecheck
 
 .DEFAULT_GOAL := help
 .PHONY: help setup show check env-check dev dev-backend up down restart ps logs \
-        test test-app test-web typecheck sim seed smoke weather-check weather-import
+        test test-app test-web test-predict typecheck up-predict predict-once predict-train sim seed smoke weather-check weather-import
 
 help: ## 列出所有指令
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | \
@@ -38,8 +38,17 @@ dev-backend: env-check ## 只啟動開發模式的後端（mosquitto、postgres�
 up: env-check ## 正式模式：全部在 Docker（http://localhost:8088）
 	$(COMPOSE) up -d --build
 
+up-predict: env-check ## 啟動預測服務（EKF + 隨機森林，需要 make up 的服務；停用：docker compose stop predictor）
+	$(COMPOSE) --profile predict up -d --build predictor
+
+predict-once: ## 預測服務只跑一輪並印出結果（除錯）
+	$(COMPOSE) --profile predict run --rm predictor python -m predictor once
+
+predict-train: ## 立刻重新訓練隨機森林（交叉驗證沒有變差才會換上）
+	$(COMPOSE) --profile predict run --rm predictor python -m predictor train
+
 down: ## 停止所有容器（只停不刪，資料保留）
-	$(COMPOSE) stop
+	$(COMPOSE) --profile predict stop
 
 restart: ## 重啟 app
 	$(COMPOSE) restart app
@@ -54,6 +63,9 @@ test: test-app test-web ## 執行後端測試與前端 build
 
 test-app: env-check ## 後端測試（不需要先啟動服務）
 	$(COMPOSE_DEV) run --rm --no-deps -T app bun test
+
+test-predict: ## 預測服務測試（本機需要 uv）
+	cd predictor && uv run pytest -q
 
 test-web: ## 確認前端能 build
 	cd web && bun install && bun run build

@@ -5,7 +5,13 @@
 import { reactive, ref } from 'vue';
 import { apiFetch } from './useAuth';
 
-export interface Settings { demo_data: boolean }
+// prediction_enabled: live predictions from the predictor service; off = starting estimate only.
+// predict_retrain_hour: daily retrain hour (Taipei), predict_retrain_delay_min: minutes after a new record; null = off.
+export interface Settings {
+  demo_data: boolean; prediction_enabled: boolean;
+  predict_retrain_hour: number | null; predict_retrain_delay_min: number | null;
+}
+const DEFAULTS: Omit<Settings, 'demo_data'> = { prediction_enabled: true, predict_retrain_hour: null, predict_retrain_delay_min: null };
 
 const CACHE_KEY = 'clothes-settings-cache';
 // The demo switch used to be stored under this key; read it once so nobody's choice flips on upgrade.
@@ -14,9 +20,9 @@ const OLD_DEMO_KEY = 'clothes-demo-enabled';
 function cached(): Settings {
   try {
     const saved = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if (saved && typeof saved.demo_data === 'boolean') return saved;
-    return { demo_data: localStorage.getItem(OLD_DEMO_KEY) !== 'false' };
-  } catch { return { demo_data: true }; }
+    if (saved && typeof saved.demo_data === 'boolean') return { ...DEFAULTS, ...saved };
+    return { demo_data: localStorage.getItem(OLD_DEMO_KEY) !== 'false', ...DEFAULTS };
+  } catch { return { demo_data: true, ...DEFAULTS }; }
 }
 
 const settings = reactive<Settings>(cached());

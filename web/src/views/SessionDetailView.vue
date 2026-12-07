@@ -27,7 +27,10 @@
       <div class="ui-stat"><span class="ui-stat__label">開始</span><span class="ui-stat__value sm">{{ when(detail.startedAt) }}</span></div>
       <div class="ui-stat"><span class="ui-stat__label">結束</span><span class="ui-stat__value sm">{{ detail.endedAt ? when(detail.endedAt) : '晾衣中' }}</span></div>
       <div class="ui-stat"><span class="ui-stat__label">實際</span><span class="ui-stat__value sm">{{ detail.actualMin == null ? (ended ? '提早收起' : `已 ${shortDuration(elapsedMin)}`) : shortDuration(detail.actualMin) }}</span></div>
-      <div class="ui-stat"><span class="ui-stat__label">預測</span><span class="ui-stat__value sm">{{ shortDuration(detail.predictedMin) }}<small v-if="errorMin != null"> 誤差 {{ shortDuration(errorMin) }}</small></span></div>
+      <!-- Drying with a live prediction: its time, with the starting estimate below. Otherwise the starting estimate
+           (and, once ended, how far it and the last live prediction were from the actual time). -->
+      <div v-if="lastLive && !ended" class="ui-stat"><span class="ui-stat__label">預計乾燥（即時）</span><span class="ui-stat__value sm">{{ when(lastLive.etaAt) }}<small> 起始估計 {{ shortDuration(detail.predictedMin) }}</small></span></div>
+      <div v-else class="ui-stat"><span class="ui-stat__label">{{ detail.demo ? '預測' : '起始估計' }}</span><span class="ui-stat__value sm">{{ shortDuration(detail.predictedMin) }}<small v-if="errorMin != null"> 誤差 {{ shortDuration(errorMin) }}</small><small v-if="liveErrorMin != null"> · 即時預測誤差 {{ shortDuration(Math.round(liveErrorMin)) }}</small></span></div>
     </section>
 
     <div class="layout">
@@ -45,6 +48,9 @@
             <p class="muted small">重量（HX711）、電容（觸控）是原始計數；電阻設定過分壓電阻後顯示為歐姆；溫濕度來自衣夾配對的空氣盒子。{{ ended ? '' : '晾衣中每分鐘更新。' }}</p>
           </template>
         </section>
+
+        <PredictionCharts v-if="prediction && prediction.history.length" :prediction="prediction" :started-at="detail.startedAt"
+          :end="detail.endedAt ?? mock.now.value" :actual-dry-at="actualDryAt" />
 
         <div v-if="!history?.records.length" class="panel empty">
           <strong>{{ historyLoading ? '正在讀取感測資料…' : '這段時間沒有感測資料' }}</strong>
@@ -92,6 +98,8 @@ import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import RawCharts from '../components/clothes/RawCharts.vue';
+import PredictionCharts from '../components/clothes/PredictionCharts.vue';
+import { fetchSessionPrediction, type SessionPrediction } from '../composables/usePrediction';
 import WeatherChart from '../components/weather/WeatherChart.vue';
 import { demoDividers, demoHistory, demoScales } from '../utils/demoSensor';
 import { SHAPES } from '../constants/garments';
@@ -157,9 +165,25 @@ async function loadHistory() {
   } finally { if (request === historyRequest) historyLoading.value = false; }
 }
 
-watch(id, async () => { await loadDetail(); await loadHistory(); }, { immediate: true });
+// ---------------------------------------------------------------- live prediction (real sessions)
+const prediction = ref<SessionPrediction | null>(null);
+async function loadPrediction() {
+  if (!detail.value || detail.value.demo) { prediction.value = null; return; }
+  // Optional: without the predictor the page simply has no prediction panel.
+  try { prediction.value = await fetchSessionPrediction(detail.value.id); } catch { prediction.value = null; }
+}
+// The newest prediction shown on the site, and how far it was from the actual time it dried.
+const lastLive = computed(() => {
+  const shown = prediction.value?.history.filter((p) => p.shown) ?? [];
+  return shown[shown.length - 1] ?? null;
+});
+const actualDryAt = computed(() => detail.value?.actualMin == null ? null : detail.value.startedAt + detail.value.actualMin * MIN);
+const liveErrorMin = computed(() => lastLive.value && actualDryAt.value ? Math.abs(lastLive.value.etaAt - actualDryAt.value) / MIN : null);
+
+const loadAll = async () => { await loadDetail(); await Promise.all([loadHistory(), loadPrediction()]); };
+watch(id, loadAll, { immediate: true });
 // A drying session keeps growing: refresh it every minute (the clip reports about once a minute).
-const timer = setInterval(() => { if (detail.value && !ended.value) void loadDetail().then(loadHistory); }, 60000);
+const timer = setInterval(() => { if (detail.value && !ended.value) void loadAll(); }, 60000);
 onUnmounted(() => clearInterval(timer));
 
 // ---------------------------------------------------------------- CSV
