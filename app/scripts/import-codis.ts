@@ -6,8 +6,9 @@
 // --station 要是網頁上設定的固定測站（或當時的測站），CSV 匯出和圖表才會配到這些資料。
 // 同一站同一時間已經有的資料會略過，重複匯入沒關係。
 import { dbClient } from '../src/db/client';
-import { parseCodisCsv } from '../src/weather/codis';
-import { ensureWeatherSchema, insertWeatherRows } from '../src/weather/store';
+import { ensureWeatherSchema } from '../src/db/schema';
+import { insertWeatherRows } from '../src/db/repositories/weather.repo';
+import { parseCodisCsv } from '../src/services/weather/codis';
 
 const args = process.argv.slice(2);
 const option = (name: string) => {

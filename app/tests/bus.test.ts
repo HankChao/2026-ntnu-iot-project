@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { EventBus } from '../src/events/bus';
+import { EventBus } from '../src/lib/event-bus';
 import type { SensorPayload } from '../src/types';
 
 describe('EventBus', () => {

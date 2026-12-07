@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { apr1 } from '../src/auth/session';
+import { apr1 } from '../src/services/auth/session.service';
 
 describe('Authentication security', () => {
   it('matches Apache APR1 htpasswd output', () => {

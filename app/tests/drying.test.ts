@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { clothesRoute } from '../src/routes/clothes';
-import { HttpError, checkRecordTimes, parseGarment, parseOutcome, parseRecordPatch, parseStart } from '../src/clothes/drying';
-import { BASE_MINUTES, predictMinutes, swappedPrediction } from '../src/clothes/prediction';
-import { isUuid } from '../src/clothes/store';
+import { mount } from './helpers';
+import { clothesApi } from '../src/routes';
+import { HttpError } from '../src/lib/errors';
+import { checkRecordTimes, parseGarment, parseOutcome, parseRecordPatch, parseStart } from '../src/services/clothes/drying.validation';
+import { BASE_MINUTES, predictMinutes, swappedPrediction } from '../src/services/clothes/prediction';
+import { isUuid } from '../src/lib/validation';
 
 const garment = { name: '白色班服', style: 'tee', color: '#F2F1EC', material: '棉' };
 const CLIP = '11111111-1111-4111-8111-111111111111';
@@ -78,7 +79,7 @@ describe('Drying body validation', () => {
 });
 
 describe('Drying API without a database', () => {
-  const app = new Hono().route('/clothes', clothesRoute);
+  const app = mount('/clothes', clothesApi);
   const send = (method: string, path: string, body?: unknown) => app.request(path, {
     method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
   });

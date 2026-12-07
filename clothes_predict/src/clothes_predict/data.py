@@ -46,7 +46,7 @@ def load(path: Path) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# 感測值換算（和伺服器 app/src/clothes/weight.ts、resistance.ts 同一套公式，
+# 感測值換算（和伺服器 app/src/services/clothes/weight.ts、resistance.ts 同一套公式，
 # 說明與校正數值見 iot_server/docs/SENSOR-FORMULAS.md）。
 # 分析與預測一律用換算後的值：重量用公克（w），電阻用 log10(Ω)（log_ohm）。
 # ---------------------------------------------------------------------------

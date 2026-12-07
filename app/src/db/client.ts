@@ -1,11 +1,14 @@
 // ==============================================================================
-// Database Connection Client using Native Bun SQL
+// Database connection (native Bun SQL) and the readiness of each group of tables.
 // ==============================================================================
 
 import { SQL } from 'bun';
+import { DbUnavailableError } from '../lib/errors';
+
+export type Sql = any;
 
 export class DBClient {
-  private sqlInstance: any = null;
+  private sqlInstance: Sql = null;
   private connected = false;
 
   constructor(private connectionString?: string) {
@@ -30,12 +33,12 @@ export class DBClient {
       }
     }
 
-    console.warn('[DBClient] Could not connect to PostgreSQL after retries (running in fallback/mock mode)');
+    console.warn('[DBClient] Could not connect to PostgreSQL after retries');
     this.connected = false;
     return false;
   }
 
-  get sql(): any {
+  get sql(): Sql {
     return this.sqlInstance;
   }
 
@@ -53,3 +56,21 @@ export class DBClient {
 }
 
 export const dbClient = new DBClient();
+
+// Set by db/schema once each group's tables exist (CREATE TABLE IF NOT EXISTS on startup).
+export const schemaReady = { clothes: false, drying: false, firmware: false, calibration: false, settings: false, weather: false, prediction: false };
+export type SchemaPart = keyof typeof schemaReady;
+
+const PART_NAMES: Record<SchemaPart, string> = {
+  clothes: 'Clothes database', drying: 'Drying database', firmware: 'Firmware database',
+  calibration: 'Calibration database', settings: 'Settings database', weather: 'Weather database',
+  prediction: 'Prediction database',
+};
+
+// The connection for a repository; throws DbUnavailableError (→ 503) when there is no database, or
+// when `part` is given and its tables are not ready yet.
+export function requireSql(part?: SchemaPart): Sql {
+  if (!dbClient.isConnected()) throw new DbUnavailableError(part ? PART_NAMES[part] : 'Database');
+  if (part && !schemaReady[part]) throw new DbUnavailableError(PART_NAMES[part]);
+  return dbClient.sql;
+}

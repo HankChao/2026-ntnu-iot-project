@@ -41,7 +41,7 @@ uv run python scripts/plot_cost_accuracy.py    # 14. 實驗 C 的圖 → out/C_c
 
 ## 單位與換算
 
-**分析與預測一律用換算後的值**：重量用公克、電阻用 log10(Ω)。原始計數只留在 CSV 給人看。公式和伺服器 `app/src/clothes/weight.ts`、`resistance.ts` 相同，說明在 `iot_server/docs/SENSOR-FORMULAS.md`：
+**分析與預測一律用換算後的值**：重量用公克、電阻用 log10(Ω)。原始計數只留在 CSV 給人看。公式和伺服器 `app/src/services/clothes/weight.ts`、`resistance.ts` 相同，說明在 `iot_server/docs/SENSOR-FORMULAS.md`：
 
 - 重量：`g = (hx711_raw − 105836) ÷ 393.2`（衣夾-01，2026-11-25 校正）
 - 電阻：`Rx = (R ∥ 6.6 MΩ) × raw ÷ (開路讀值 − raw)`，超過開路讀值 97% 算開路

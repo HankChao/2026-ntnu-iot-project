@@ -5,9 +5,10 @@
 import { dbClient } from '../src/db/client';
 import {
   fetchDataset, OBSERVATION_DATASETS, parseObservationStations, parseRainfallStations, RAIN_DATASET,
-} from '../src/weather/cwa';
-import { findTown, parseTownshipLocation, TOWNSHIP_DATASETS } from '../src/weather/forecast';
-import { currentStation, ensureWeatherSchema } from '../src/weather/store';
+} from '../src/services/weather/cwa.client';
+import { findTown, parseTownshipLocation, TOWNSHIP_DATASETS } from '../src/services/weather/forecast.client';
+import { ensureWeatherSchema } from '../src/db/schema';
+import { currentStation } from '../src/db/repositories/weather.repo';
 
 const args = process.argv.slice(2);
 const flag = args.indexOf('--station');

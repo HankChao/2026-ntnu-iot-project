@@ -1,70 +1,20 @@
 // ==============================================================================
-// MAPS 6.0 Central Server Entrypoint
+// MAPS 6.0 Central Server Entrypoint: start the services, then serve the app (app.ts).
 // ==============================================================================
 
-import { Hono } from 'hono';
-import { logger } from 'hono/logger';
-import { readSession } from './auth/session';
+import { createApp } from './app';
 import { dbClient } from './db/client';
-import { mqttSubscriber } from './mqtt/subscriber';
-import { mqttPublisher } from './mqtt/publisher';
-import { globalEventBus } from './events/bus';
+import { ensureAllSchemas } from './db/schema';
+import { globalEventBus } from './lib/event-bus';
 import { pluginManager } from './plugins';
 import { discordPlugin } from './plugins/discord';
-import {
-  initWebSocketBroadcaster,
-  registerClient,
-  unregisterClient,
-  upgradeWebSocket,
-  websocket,
-} from './ws/handler';
-import { apiRouter } from './routes/api';
-import { ensureClothesSchema } from './clothes/store';
-import { ensureDryingSchema } from './clothes/drying';
-import { ensureFirmwareSchema } from './clothes/firmware';
-import { ensureResistanceSchema } from './clothes/resistance';
-import { ensureWeightSchema } from './clothes/weight';
-import { ensureSettingsSchema } from './settings/store';
-import { ensurePredictionSchema } from './clothes/livePrediction';
-import { ensureWeatherSchema } from './weather/store';
-import { startWeatherPoller } from './weather/poller';
+import { mqttPublisher } from './services/mqtt/publisher';
+import { mqttSubscriber } from './services/mqtt/subscriber';
+import { startWeatherPoller } from './services/weather/poller';
+import { initWebSocketBroadcaster, websocket } from './ws/broadcaster';
 
-const app = new Hono();
+const app = createApp();
 
-// Global Middlewares
-app.use('*', logger());
-
-// Basic Root & Health
-app.get('/', (c) => c.text('MAPS 6.0 Central Server API is running'));
-app.get('/health', (c) => c.json({ status: 'ok', timestamp: new Date().toISOString() }));
-
-// Mount REST API v1
-app.route('/api/v1', apiRouter);
-
-// WebSocket Endpoint
-app.get(
-  '/ws',
-  async (c, next) => {
-    if (!readSession(c)) return c.json({ success: false, error: 'Unauthorized' }, 401);
-    await next();
-  },
-  upgradeWebSocket(() => {
-    return {
-      onOpen(_event, ws) {
-        registerClient(ws);
-        ws.send(JSON.stringify({ type: 'welcome', message: 'Connected to MAPS6 Realtime Stream' }));
-      },
-      onClose(_event, ws) {
-        unregisterClient(ws);
-      },
-      onError(_event, ws) {
-        unregisterClient(ws);
-      },
-    };
-  })
-);
-
-// Initialize Services on Startup
 async function bootstrap() {
   // MQTT and backfill auth share these credentials; there are no built-in defaults.
   const missing = ['MQTT_USERNAME', 'MQTT_PASSWORD'].filter((key) => !process.env[key]);
@@ -77,32 +27,21 @@ async function bootstrap() {
   console.log('🚀 Starting MAPS 6.0 Central Server...');
   console.log('----------------------------------------------------');
 
-  // 1. Connect to Database (with graceful fallback)
+  // 1. Database, then every table the app owns (clothes_raw before the subscriber starts).
   await dbClient.connect();
-  // Clothes raw must be persisted before the subscriber is started.
-  await ensureClothesSchema();
-  // Clips, garments and drying sessions; clips.airbox_id refers to the MAPS devices table.
-  await ensureDryingSchema();
-  await ensureFirmwareSchema();
-  await ensureResistanceSchema();
-  await ensureWeightSchema();
-  await ensureSettingsSchema();
-  // Tables the predictor service writes (live predictions, labels, models) and the dry-weight columns.
-  await ensurePredictionSchema();
-  // Outdoor observations from CWA (weather_obs), stored for training next to the clip readings.
-  await ensureWeatherSchema();
+  await ensureAllSchemas();
 
-  // 2. Initialize WebSocket Realtime Telemetry Broadcaster
+  // 2. WebSocket realtime broadcaster
   initWebSocketBroadcaster();
 
-  // 3. Connect MQTT clients (telemetry subscriber & command publisher)
+  // 3. MQTT clients (telemetry subscriber & command publisher)
   mqttSubscriber.connect();
   mqttPublisher.connect();
 
-  // Store the configured CWA stations every 5 minutes (skipped, with a warning, without CWA_API_KEY).
+  // Store the configured CWA station every 5 minutes (skipped, with a warning, without CWA_API_KEY).
   startWeatherPoller();
 
-  // 4. Register and initialize plugins (e.g. Discord Bot)
+  // 4. Plugins (e.g. Discord Bot)
   pluginManager.register(discordPlugin);
   await pluginManager.initAll(globalEventBus);
 

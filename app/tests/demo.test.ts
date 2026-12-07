@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { clothesRoute } from '../src/routes/clothes';
-import { demoSeed } from '../src/clothes/demo';
-import { HttpError, parseDemoQuery, parseNewGarment } from '../src/clothes/drying';
+import { mount } from './helpers';
+import { clothesApi } from '../src/routes';
+import { demoSeed } from '../src/services/clothes/demo.service';
+import { HttpError } from '../src/lib/errors';
+import { parseDemoQuery } from '../src/lib/validation';
+import { parseNewGarment } from '../src/services/clothes/drying.validation';
 
 const now = Date.UTC(2026, 10, 21, 4, 0);  // 12:00 Taipei
 
@@ -48,7 +50,7 @@ describe('Demo filters', () => {
     expect(() => parseNewGarment({ ...garment, is_demo: 'yes' })).toThrow(HttpError);
   });
   it('rejects a bad demo parameter and answers 503 without a database', async () => {
-    const app = new Hono().route('/clothes', clothesRoute);
+    const app = mount('/clothes', clothesApi);
     for (const path of ['/clothes/clips', '/clothes/garments', '/clothes/sessions/active', '/clothes/sessions']) {
       expect((await app.request(`${path}?demo=yes`)).status).toBe(400);
       expect((await app.request(`${path}?demo=include`)).status).toBe(503);

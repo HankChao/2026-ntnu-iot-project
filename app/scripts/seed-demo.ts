@@ -1,9 +1,8 @@
 // `make seed`: writes the demo data (free clips 衣夾-02～06, garments, past records; all is_demo = true)
 // once. If demo clips already exist it does nothing; rebuild them with 重設示範資料 instead.
 import { dbClient } from '../src/db/client';
-import { ensureClothesSchema } from '../src/clothes/store';
-import { ensureDryingSchema } from '../src/clothes/drying';
-import { seedDemoData } from '../src/clothes/demo';
+import { ensureClothesSchema, ensureDryingSchema } from '../src/db/schema';
+import { seedDemoData } from '../src/services/clothes/demo.service';
 
 if (!(await dbClient.connect(3, 1000))) {
   console.error('無法連線到資料庫，示範資料沒有寫入。');

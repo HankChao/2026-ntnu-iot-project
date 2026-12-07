@@ -1,4 +1,4 @@
-"""PostgreSQL 讀寫。資料表都由 app 建立（app/src/clothes/livePrediction.ts、db/migrations/014_prediction.sql）。
+"""PostgreSQL 讀寫。資料表都由 app 建立（app/src/db/schema/prediction.schema.ts、db/migrations/014_prediction.sql）。
 
 只寫 session_predictions、session_labels、predict_models、predictor_status，
 以及 predictor_requests 的處理結果（started_at、done_at、result）；其他表一律只讀。

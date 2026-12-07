@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { parseClothesRaw } from '../src/clothes/validation';
-import { ingestClothesRaw } from '../src/clothes/ingest';
-import { clothesRoute } from '../src/routes/clothes';
-import { CSV_HEADER, type CsvRow, attachAir, clothesCsvLine, historyBucketSeconds } from '../src/clothes/store';
+import { mount } from './helpers';
+import { parseClothesRaw } from '../src/services/clothes/validation';
+import { ingestClothesRaw } from '../src/services/clothes/ingest.service';
+import { clothesApi } from '../src/routes';
+import { CSV_HEADER, type CsvRow, attachAir, clothesCsvLine, historyBucketSeconds } from '../src/services/clothes/raw.service';
 
 const raw = { hx711_raw: -1500, ads1115_raw: 7799, touch_raw: 31875 };
 describe('Clothes MQTT contract', () => {
@@ -25,7 +25,7 @@ describe('Clothes MQTT contract', () => {
   });
   it('does not silently store clothes data in memory when PostgreSQL is absent', async () => {
     await expect(ingestClothesRaw(JSON.stringify(raw), new Date())).rejects.toThrow('unavailable');
-    const app = new Hono().route('/clothes', clothesRoute);
+    const app = mount('/clothes', clothesApi);
     expect((await app.request('/clothes/latest')).status).toBe(503);
     expect((await app.request('/clothes/history')).status).toBe(503);
   });
@@ -66,7 +66,7 @@ describe('Clothes MQTT contract', () => {
       [[null, null], [24.46, 60], [24.46, 60], [25, null], [null, null]]);
   });
   it('rejects a malformed airbox choice and reports the air box list as unavailable without a database', async () => {
-    const app = new Hono().route('/clothes', clothesRoute);
+    const app = mount('/clothes', clothesApi);
     for (const path of ['/clothes/latest?airbox=', '/clothes/latest?airbox=a%20b', `/clothes/latest?airbox=${'x'.repeat(65)}`,
       '/clothes/history?airbox=a;b', '/clothes/export?start=2026-01-01&end=2026-01-02&airbox=a/b']) {
       expect((await app.request(path)).status).toBe(400);
@@ -75,7 +75,7 @@ describe('Clothes MQTT contract', () => {
     expect((await app.request('/clothes/airboxes')).status).toBe(503);
   });
   it('requires a closed export range of at most 7 days', async () => {
-    const app = new Hono().route('/clothes', clothesRoute);
+    const app = mount('/clothes', clothesApi);
     for (const query of ['', 'start=2026-01-01', 'end=2026-01-01', 'start=bad&end=2026-01-02',
       'start=2026-01-02&end=2026-01-01', 'start=2026-01-01&end=2026-01-01', 'start=2026-01-01&end=2026-01-09']) {
       expect((await app.request(`/clothes/export?${query}`)).status).toBe(400);
@@ -83,7 +83,7 @@ describe('Clothes MQTT contract', () => {
     expect((await app.request('/clothes/export?start=2026-01-01&end=2026-01-08')).status).toBe(503);
   });
   it('bounds and validates history queries before hitting the database', async () => {
-    const app = new Hono().route('/clothes', clothesRoute);
+    const app = mount('/clothes', clothesApi);
     for (const query of ['limit=0', 'limit=5001', 'limit=2x', 'start=bad',
       'start=2026-01-03&end=2026-01-01', 'start=2026-01-01T00:00:00Z&end=2026-01-08T00:00:01Z']) {
       expect((await app.request(`/clothes/history?${query}`)).status).toBe(400);

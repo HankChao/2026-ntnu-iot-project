@@ -16,8 +16,8 @@ ESP32 ──MQTT──▶ app（Bun）──▶ PostgreSQL ◀──讀原始資
 
 | 誰 | 做什麼 |
 | --- | --- |
-| `app/src/clothes/prediction.ts` | **起始估計**：這件衣物過去 `dry` 紀錄的平均，沒有就用材質預設值。開始晾衣時存成 `predicted_min`，也是後備 |
-| `app/src/clothes/livePrediction.ts` | 建表（`ensurePredictionSchema`，migration `014_prediction.sql`）；替晾衣中的紀錄加上 `live` |
+| `app/src/services/clothes/prediction.ts` | **起始估計**：這件衣物過去 `dry` 紀錄的平均，沒有就用材質預設值。開始晾衣時存成 `predicted_min`，也是後備 |
+| `app/src/services/clothes/livePrediction.ts` | 替晾衣中的紀錄加上 `live`、預測服務狀態、重新訓練；表由 `app/src/db/schema/prediction.schema.ts`（`ensurePredictionSchema`，migration `014_prediction.sql`）建立，SQL 在 `db/repositories/prediction.repo.ts`，API 在 `routes/prediction.route.ts`、`garments.route.ts`（乾重）、`sessions.route.ts`（預測歷史） |
 | `predictor/`（Python） | 標註、訓練、預測；演算法 import `clothes_predict/src/clothes_predict`（和實驗同一份程式碼） |
 | `web/src/composables/usePrediction.ts` | 畫面規則（來源標籤、剩餘水分、已乾、收集資料中）和 API |
 

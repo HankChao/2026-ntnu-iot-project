@@ -4,8 +4,8 @@
 
 | 感測 | 原始值 | 換算後 | 設定表 | 後端 | 前端（兩邊公式要一致） |
 | --- | --- | --- | --- | --- | --- |
-| 重量 | `hx711_raw` | 公克 | `clip_scales` | `app/src/clothes/weight.ts` | `web/src/utils/weight.ts` |
-| 布料電阻 | `ads1115_raw` | 歐姆 | `clip_dividers` | `app/src/clothes/resistance.ts` | `web/src/utils/resistance.ts` |
+| 重量 | `hx711_raw` | 公克 | `clip_scales` | `app/src/services/clothes/weight.ts` | `web/src/utils/weight.ts` |
+| 布料電阻 | `ads1115_raw` | 歐姆 | `clip_dividers` | `app/src/services/clothes/resistance.ts` | `web/src/utils/resistance.ts` |
 | 電容（觸控） | `touch_raw` | 不換算 | — | — | — |
 
 在網頁的衣夾詳細頁（`/clips/:id`）右側可以設定兩者，「設定紀錄」裡可以刪除。匯出的 CSV 有 `hx711_g` 和 `ads1115_ohm` 兩欄，沒有設定的時段留空。

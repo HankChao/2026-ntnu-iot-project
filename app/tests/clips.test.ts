@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { clothesRoute } from '../src/routes/clothes';
-import { HttpError, parseClipPatch } from '../src/clothes/drying';
-import { clipTopic, isDeviceId, parseClipTopic } from '../src/clothes/store';
+import { mount } from './helpers';
+import { clothesApi } from '../src/routes';
+import { HttpError } from '../src/lib/errors';
+import { parseClipPatch } from '../src/services/clothes/drying.validation';
+import { clipTopic, isDeviceId, parseClipTopic } from '../src/services/clothes/topics';
 
 const status = (fn: () => unknown) => { try { fn(); return 0; } catch (error) { return error instanceof HttpError ? error.status : -1; } };
 
@@ -36,7 +37,7 @@ describe('Clip topics', () => {
 });
 
 describe('Clip API without a database', () => {
-  const app = new Hono().route('/clothes', clothesRoute);
+  const app = mount('/clothes', clothesApi);
   const send = (method: string, path: string, body?: unknown) => app.request(path, {
     method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body),
   });

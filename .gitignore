@@ -8,6 +8,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+# The backend's own app/src/lib (errors, validation, event bus) is source, not a Python build dir.
+!app/src/lib/
 lib64/
 parts/
 sdist/

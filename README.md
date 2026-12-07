@@ -360,7 +360,7 @@ sequenceDiagram
 | CODiS（手動匯入） | 逐時 | 該小時的雨量 `rain_1h_mm`、日照 `sunshine_1h_h`、全天空日射量 `radiation_1h_mj` 等 |
 
 - **開放資料 API 只給最新一筆，沒抓到的時段補不回來。** poller 開始之前（或停機期間）的資料，要到氣象署「氣候觀測資料查詢服務（CODiS）」下載測站的逐時 CSV，用 `make weather-import` 匯入；`station` 要是當時的固定測站，CSV 和圖表才會配到。重複匯入會略過已有的時段。
-- 只存晾衣用得到的欄位；風向、氣壓、陣風、紫外線、10 分鐘雨量和原始 JSON 都不存。第一次設定好 `CWA_API_KEY` 後跑 `make weather-check`，確認解析結果不是 null；如果原始欄位有數字但解析是 null，改 `app/src/weather/cwa.ts` 的欄位路徑。
+- 只存晾衣用得到的欄位；風向、氣壓、陣風、紫外線、10 分鐘雨量和原始 JSON 都不存。第一次設定好 `CWA_API_KEY` 後跑 `make weather-check`，確認解析結果不是 null；如果原始欄位有數字但解析是 null，改 `app/src/services/weather/cwa.client.ts` 的欄位路徑。
 - `sunshine_h` 是氣象署的 `SunshineDuration`，本日累計小時數（2026-11-30 晚上臺北站是 9.9）；CODiS 的 `sunshine_1h_h` 是該小時的值，兩者分開存。
 - 衣服晾在室內時，戶外測站的風和日照影響不大，溫濕度主要看空氣盒子；戶外資料對陽台、戶外晾衣才有意義。
 
@@ -369,8 +369,9 @@ sequenceDiagram
 | 路徑 | 內容 |
 | --- | --- |
 | `app/` | 後端：Bun + Hono + PostgreSQL + mqtt.js，入口 `app/src/index.ts` |
-| `app/src/clothes/` | 衣夾資料的驗證、存檔與接收處理 |
-| `app/src/routes/clothes.ts` | 衣夾查詢 API |
+| `app/src/routes/` | API 路由（`index.ts` 統一掛在 `/api/v1`），衣夾查詢在 `clothes.route.ts` |
+| `app/src/services/` | 商業邏輯：衣夾資料的驗證與接收、晾衣、韌體、氣象署 |
+| `app/src/db/` | 連線、啟動時建表（`schema/`）、SQL（`repositories/`） |
 | `app/tests/` | 後端單元測試（`make test-app`） |
 | `predictor/` | 選用的乾燥預測服務（Python），見 [docs/PREDICTION.md](docs/PREDICTION.md) |
 | `clothes_predict/` | 預測實驗與演算法核心（`predictor/` 共用），見 [clothes_predict/README.md](clothes_predict/README.md) |

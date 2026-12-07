@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { Hono } from 'hono';
-import { HttpError } from '../src/clothes/drying';
-import { FIRMWARE_MAX_BYTES, otaCommand, parseFirmwareImage, parseFirmwareReport, parseRolloutTarget } from '../src/clothes/firmware';
-import { clothesRoute } from '../src/routes/clothes';
+import { mount } from './helpers';
+import { HttpError } from '../src/lib/errors';
+import { FIRMWARE_MAX_BYTES, otaCommand, parseFirmwareImage, parseFirmwareReport, parseRolloutTarget } from '../src/services/clothes/firmware.service';
+import { clothesApi } from '../src/routes';
 
 const status = (fn: () => unknown) => { try { fn(); return 0; } catch (error) { return error instanceof HttpError ? error.status : -1; } };
 const SHA = 'ab'.repeat(32);
@@ -58,7 +58,7 @@ describe('Firmware messages', () => {
 });
 
 describe('Firmware API without a database', () => {
-  const app = new Hono().route('/clothes', clothesRoute);
+  const app = mount('/clothes', clothesApi);
   const upload = (bytes: Uint8Array) => {
     const form = new FormData();
     form.set('file', new File([bytes], 'hx711_scale.bin'));
