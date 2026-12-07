@@ -8,6 +8,7 @@
 // before a re-calibration keeps converting with the setting of its time (same idea as resistance.ts).
 import { HttpError, isUniqueViolation } from '../../lib/errors';
 import { isUuid } from '../../lib/validation';
+import { announceDryingChange } from './events';
 import { clipDemoFlag, clipScales, deleteScaleRow, insertScale } from '../../db/repositories/clips.repo';
 
 export { clipScales };
@@ -64,11 +65,13 @@ export async function addScale(clipId: string, scale: Scale) {
     if (isUniqueViolation(error)) throw new HttpError(409, '這個時間已經有一筆設定');
     throw error;
   }
+  announceDryingChange('clip', 'update', clipId);
   return clipScales(clipId);
 }
 
 export async function deleteScale(clipId: string, scaleId: string) {
   if (!isUuid(clipId) || !isUuid(scaleId)) throw new HttpError(404, '找不到這筆設定');
   if (!await deleteScaleRow(clipId, scaleId)) throw new HttpError(404, '找不到這筆設定');
+  announceDryingChange('clip', 'update', clipId);
   return clipScales(clipId);
 }

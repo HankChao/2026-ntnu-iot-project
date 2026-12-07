@@ -63,14 +63,14 @@
           </div>
 
           <template v-else>
-            <RawCharts :records="shown.records" :air-records="shown.air" :range="range" :stale-after-ms="staleAfterMs" :bucket-seconds="shown.bucket"
+            <RawCharts :records="shown.records" :air-records="shown.air" :range="shownRange" :stale-after-ms="staleAfterMs" :bucket-seconds="shown.bucket"
               :sensors="orderedSensors" :chosen="chosenKey" :latest="shown.latest" :air-device-id="device.demo ? null : air?.device_id" :plugins="[selectPlugin]"
               :dividers="shown.dividers" :scales="shown.scales" />
           </template>
 
           <p class="muted small">
-            {{ formatTime(range.start) }} – {{ formatTime(range.end) }} · {{ device.demo ? '模擬' : '已載入' }} {{ shown.records.length.toLocaleString() }} 筆 ·
-            {{ mode === 'custom' ? '自訂時間不自動更新' : `歷史曲線每 ${refreshSeconds} 秒更新` }}
+            {{ formatTime(shownRange.start) }} – {{ formatTime(shownRange.end) }} · {{ device.demo ? '模擬' : '已載入' }} {{ shown.records.length.toLocaleString() }} 筆 ·
+            {{ mode === 'custom' ? '自訂時間不自動更新' : device.demo ? '模擬曲線隨時間更新' : '收到新讀值時即時更新' }}
           </p>
         </div>
 
@@ -207,7 +207,7 @@ const data = useClothesHistory();
 const {
   latest, error, ingestionError, mqttConnected, air, connectionText, staleAfterMs,
   records, airRecords, historyError, historyLoading, truncated, bucketSeconds,
-  mode, customStart, customEnd, rangeError, range, refreshSeconds, applyCustom,
+  mode, customStart, customEnd, rangeError, range, applyCustom,
 } = data;
 
 const device = computed(() => mock.clipById(String(route.params.id)));
@@ -225,12 +225,17 @@ function pickMethod(key: Method) {
 const chosenKey = computed<Method>(() => (device.value?.demo ? method.value : 'hx711_raw'));
 const orderedSensors = computed(() => [...SENSORS].sort((a, b) => Number(b.key === chosenKey.value) - Number(a.key === chosenKey.value)));
 
+// The window on screen. A real clip's preset window only moves when a new reading arrives
+// (useClothesData); a demo clip has no readings, so its simulated window follows the page clock.
+const shownRange = computed(() => device.value?.demo && mode.value !== 'custom'
+  ? { start: new Date(mock.now.value - Number(mode.value) * 60000), end: new Date(mock.now.value) }
+  : range.value);
 // Where the readings come from: the server for a real clip, the generator for a demo clip.
 const shown = computed(() => {
   const d = device.value;
   if (d?.demo) {
     const sessions = mock.demoSessionsOf(d.id);
-    const sim = demoHistory(d.id, sessions, range.value.start.getTime(), range.value.end.getTime(), mock.now.value);
+    const sim = demoHistory(d.id, sessions, shownRange.value.start.getTime(), shownRange.value.end.getTime(), mock.now.value);
     return { records: sim.records, air: [], bucket: sim.bucketSeconds, latest: demoLatest(d.id, sessions, mock.now.value), dividers: demoDividers(d.id), scales: demoScales(d.id) };
   }
   return { records: records.value, air: airRecords.value, bucket: bucketSeconds.value, latest: latest.value, dividers: d?.dividers ?? [], scales: d?.scales ?? [] };

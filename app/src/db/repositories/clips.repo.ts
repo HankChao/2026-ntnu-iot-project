@@ -9,18 +9,21 @@ export const withDrying = <T>(work: (tx: Sql) => Promise<T>): Promise<T> => requ
 // no device yet (the placeholder 衣夾-01, or the clip that owns the readings from before clips had
 // ids); when there is none, a new clip is created. Names can be changed on the dashboard.
 const knownDevices = new Map<string, string>();
-export async function clipIdForDevice(deviceId: string): Promise<string> {
+// created: this call registered the device (took over the placeholder clip or made a new one).
+export async function clipForDevice(deviceId: string): Promise<{ id: string; created: boolean }> {
   const cached = knownDevices.get(deviceId);
-  if (cached) return cached;
+  if (cached) return { id: cached, created: false };
   const sql = requireSql('clothes');
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
+      let created = false;
       let id: string | undefined = (await sql`SELECT id FROM clips WHERE device_id = ${deviceId}`)[0]?.id;
       if (!id) {
         id = (await sql`
           UPDATE clips SET device_id = ${deviceId}, updated_at = now()
           WHERE device_id IS NULL AND id = (SELECT id FROM clips WHERE NOT is_demo AND device_id IS NULL ORDER BY created_at, id LIMIT 1)
           RETURNING id`)[0]?.id;
+        created = Boolean(id);
       }
       if (!id) {
         // The lowest 衣夾-NN no clip uses, demo ones included, so two cards never share a name.
@@ -29,16 +32,21 @@ export async function clipIdForDevice(deviceId: string): Promise<string> {
         while (taken.has(`衣夾-${String(number).padStart(2, '0')}`)) number += 1;
         const name = `衣夾-${String(number).padStart(2, '0')}`;
         id = (await sql`INSERT INTO clips (name, device_id) VALUES (${name}, ${deviceId}) RETURNING id`)[0].id as string;
+        created = true;
         console.log(`[Clothes] New clip ${name} registered for device ${deviceId}`);
       }
-      knownDevices.set(deviceId, id);
-      return id;
+      knownDevices.set(deviceId, id!);
+      return { id: id!, created };
     } catch (error: any) {
       // Unique violation: another message registered this device, or the name is taken. Look again.
       if ((error?.errno ?? error?.code) !== '23505') throw error;
     }
   }
   throw new Error(`Clip for device ${deviceId} could not be registered`);
+}
+
+export async function clipIdForDevice(deviceId: string): Promise<string> {
+  return (await clipForDevice(deviceId)).id;
 }
 
 // The clip used when a request names none: the first real clip. Null before the drying schema has created it.

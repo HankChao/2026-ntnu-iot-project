@@ -10,6 +10,7 @@ import { isObject, isUuid } from '../../lib/validation';
 import * as prediction from '../../db/repositories/prediction.repo';
 import { CLIP_STALE_MS } from './topics';
 import { clipScales, countToGram, scaleAt } from './weight';
+import { announceDryingChange } from './events';
 
 export type DryWeightBody = { source: 'clip'; clip_id: string } | { source: 'manual'; clip_id: string; grams: number };
 
@@ -66,10 +67,12 @@ export async function setDryWeight(garmentId: string, body: DryWeightBody, now: 
     grams = body.grams + Number(clip.clip_weight_g);
   }
   const row = await prediction.setGarmentDryWeight(garmentId, grams, body.source, now);
+  announceDryingChange('garment', 'update', garmentId);
   return { ...row, dry_weight_g: num(row.dry_weight_g) };
 }
 
 export async function clearDryWeight(garmentId: string) {
   if (!isUuid(garmentId)) throw new HttpError(404, '找不到這件衣物');
   if (!await prediction.clearGarmentDryWeight(garmentId)) throw new HttpError(404, '找不到這件衣物');
+  announceDryingChange('garment', 'update', garmentId);
 }

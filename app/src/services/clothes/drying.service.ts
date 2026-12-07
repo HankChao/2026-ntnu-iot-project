@@ -23,6 +23,7 @@ import { checkRecordTimes } from './drying.validation';
 import { attachLive } from './livePrediction';
 import { num } from './dryWeight';
 import { deleteSessionLabel } from '../../db/repositories/prediction.repo';
+import { announceDryingChange } from './events';
 
 export { MIXED_DEMO };
 export { REAL_CLIP_NAME } from '../../db/schema/drying.schema';
@@ -90,6 +91,7 @@ export async function updateClip(id: string, patch: ClipPatch) {
       }
       return clips.updateClipRow(tx, id, { ...current, ...patch });
     });
+    announceDryingChange('clip', 'update', id);
     return { ...clip, clip_weight_g: num(clip.clip_weight_g), resolved_airbox_id: clip.airbox_id ?? await fallbackAirboxId() };
   } catch (error) {
     mapConstraint(error, `已經有名為「${patch.name}」的衣夾`);
@@ -105,6 +107,7 @@ export async function deleteClip(id: string) {
     if (!current.is_demo) throw new HttpError(400, '實際的衣夾不能移除');
     await clips.deleteDemoClip(tx, id);
   });
+  announceDryingChange('clip', 'delete', id);
 }
 
 // ===== Garments =====
@@ -121,6 +124,7 @@ async function insertGarment(tx: Sql, draft: GarmentDraft, isDemo: boolean) {
 export async function createGarment(draft: GarmentDraft, isDemo = false) {
   try {
     const garment = await withDrying((tx) => insertGarment(tx, draft, isDemo));
+    announceDryingChange('garment', 'create', garment.id);
     return { ...garment, dry_weight_g: null, dry_weight_source: null, dry_weight_at: null, dry_count: 0, valid_records: 0, session_count: 0, busy: false };
   } catch (error) {
     mapConstraint(error, `已經有名為「${draft.name}」的衣物`);
@@ -130,7 +134,7 @@ export async function createGarment(draft: GarmentDraft, isDemo = false) {
 export async function updateGarment(id: string, patch: Partial<GarmentDraft>) {
   checkId(id, '件衣物');
   try {
-    return await withDrying(async (tx) => {
+    const garment = await withDrying(async (tx) => {
       const current = await garments.lockGarment(tx, id);
       if (!current) throw new HttpError(404, '找不到這件衣物');
       if (patch.name !== undefined && await garments.garmentNameTaken(tx, patch.name, current.is_demo, id)) {
@@ -139,6 +143,8 @@ export async function updateGarment(id: string, patch: Partial<GarmentDraft>) {
       const row = await garments.updateGarmentRow(tx, id, { ...current, ...patch });
       return { ...row, dry_weight_g: num(row.dry_weight_g) };
     });
+    announceDryingChange('garment', 'update', id);
+    return garment;
   } catch (error) {
     mapConstraint(error, `已經有名為「${patch.name}」的衣物`);
   }
@@ -154,6 +160,7 @@ export async function deleteGarment(id: string) {
     if (used) throw new HttpError(409, `這件衣物還有 ${used} 筆晾衣紀錄，請先刪除或移到其他衣物`);
     await garments.deleteGarmentRow(tx, id);
   });
+  announceDryingChange('garment', 'delete', id);
 }
 
 // ===== Sessions =====
@@ -186,6 +193,8 @@ export async function startSession(body: StartBody, now: Date) {
         clip_id: body.clip_id, garment_id: garment.id, started_at: startedAt, predicted_min: predicted, is_demo: clipIsDemo, demo_seed: seed,
       });
     });
+    // A new garment given inline was created in the same transaction.
+    announceDryingChange('session', 'create', id);
     return (await sessionWithLive(id))!;
   } catch (error) {
     mapConstraint(error, '這支衣夾或這件衣物已經在晾衣中');
@@ -210,13 +219,14 @@ export async function swapGarment(sessionId: string, garmentId: string, now: Dat
   } catch (error) {
     mapConstraint(error, '這件衣物已經在其他衣夾上晾');
   }
+  announceDryingChange('session', 'update', sessionId);
   return (await sessionWithLive(sessionId))!;
 }
 
 // null when cancelled (the row is deleted).
 export async function endSession(sessionId: string, outcome: Outcome, now: Date) {
   checkId(sessionId, '筆晾衣');
-  return withDrying(async (tx) => {
+  const ended = await withDrying(async (tx) => {
     const session = await sessions.lockSession(tx, sessionId);
     if (!session) throw new HttpError(404, '找不到這筆晾衣');
     if (session.ended_at) throw new HttpError(409, '這筆晾衣已經結束');
@@ -231,6 +241,8 @@ export async function endSession(sessionId: string, outcome: Outcome, now: Date)
     await sessions.endSessionRow(tx, sessionId, endedAt, outcome, actual);
     return sessions.sessionById(sessionId, tx);
   });
+  announceDryingChange('session', outcome === 'cancel' ? 'delete' : 'update', sessionId);
+  return ended;
 }
 
 // Ended sessions that started in [start, end], newest first, and how many there are in total.
@@ -274,6 +286,7 @@ export async function updateRecord(id: string, patch: RecordPatch, now: Date) {
   } catch (error) {
     mapConstraint(error, '這筆紀錄無法更新');
   }
+  announceDryingChange('session', 'update', id);
   return getSession(id);
 }
 
@@ -286,4 +299,5 @@ export async function deleteRecord(id: string) {
     if (!row.ended_at) throw new HttpError(409, '這筆晾衣還沒結束，請用「取消晾衣」');
     await sessions.deleteSessionRow(tx, id);
   });
+  announceDryingChange('session', 'delete', id);
 }

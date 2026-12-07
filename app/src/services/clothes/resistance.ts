@@ -12,6 +12,7 @@
 // recorded with an earlier resistor keeps converting with that resistor.
 import { HttpError, isUniqueViolation } from '../../lib/errors';
 import { isUuid } from '../../lib/validation';
+import { announceDryingChange } from './events';
 import { clipDemoFlag, clipDividers, deleteDividerRow, insertDivider } from '../../db/repositories/clips.repo';
 
 export { clipDividers };
@@ -74,11 +75,13 @@ export async function addDivider(clipId: string, divider: Divider) {
     if (isUniqueViolation(error)) throw new HttpError(409, '這個時間已經有一筆設定');
     throw error;
   }
+  announceDryingChange('clip', 'update', clipId);
   return clipDividers(clipId);
 }
 
 export async function deleteDivider(clipId: string, dividerId: string) {
   if (!isUuid(clipId) || !isUuid(dividerId)) throw new HttpError(404, '找不到這筆設定');
   if (!await deleteDividerRow(clipId, dividerId)) throw new HttpError(404, '找不到這筆設定');
+  announceDryingChange('clip', 'update', clipId);
   return clipDividers(clipId);
 }

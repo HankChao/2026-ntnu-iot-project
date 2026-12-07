@@ -1,69 +1,14 @@
-import { ref, onMounted, onUnmounted } from 'vue';
+// Component helper over the page's single /ws connection (realtime/wsClient.ts): every message goes
+// to onMessage while the component is mounted. Pages that need one message type use
+// wsClient.subscribe directly.
+import { onMounted, onUnmounted } from 'vue';
+import { connected, subscribe, type RealtimeMessage } from '../realtime/wsClient';
 
-export interface TelemetryMessage {
-  type: string;
-  device_id?: string;
-  timestamp?: string;
-  [key: string]: any;
-}
+export type TelemetryMessage = RealtimeMessage;
 
 export function useWebSocket(onMessage?: (data: TelemetryMessage) => void) {
-  const isConnected = ref(false);
-  let socket: WebSocket | null = null;
-  let reconnectTimer: any = null;
-
-  function connect() {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = window.location.host;
-    const url = `${protocol}//${host}/ws`;
-
-    try {
-      socket = new WebSocket(url);
-
-      socket.onopen = () => {
-        isConnected.value = true;
-        console.log('[useWebSocket] Connected to', url);
-        if (reconnectTimer) {
-          clearTimeout(reconnectTimer);
-          reconnectTimer = null;
-        }
-      };
-
-      socket.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (onMessage) onMessage(data);
-        } catch (err) {
-          console.error('[useWebSocket] JSON parse error:', err);
-        }
-      };
-
-      socket.onclose = () => {
-        isConnected.value = false;
-        console.log('[useWebSocket] Closed, reconnecting in 3s...');
-        reconnectTimer = setTimeout(connect, 3000);
-      };
-
-      socket.onerror = (err) => {
-        console.warn('[useWebSocket] Error:', err);
-        socket?.close();
-      };
-    } catch (err) {
-      console.error('[useWebSocket] Connection failed:', err);
-      reconnectTimer = setTimeout(connect, 3000);
-    }
-  }
-
-  onMounted(() => {
-    connect();
-  });
-
-  onUnmounted(() => {
-    if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (socket) socket.close();
-  });
-
-  return {
-    isConnected,
-  };
+  let stop: (() => void) | undefined;
+  onMounted(() => { stop = subscribe('*', (message) => onMessage?.(message)); });
+  onUnmounted(() => stop?.());
+  return { isConnected: connected };
 }
