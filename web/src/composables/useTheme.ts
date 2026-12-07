@@ -1,5 +1,4 @@
 import { computed, ref } from 'vue';
-import { Chart } from 'chart.js';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -7,6 +6,8 @@ const KEY = 'clothes_theme';
 
 // Concrete colors for places CSS variables can't reach (SVG presentation
 // attributes, Chart.js canvas). Keep in sync with styles/main.css.
+// Chart.js's own defaults follow the theme in utils/chartTheme.ts, which only the chart components
+// import, so Chart.js is not part of the first page load.
 export const PALETTE = {
   dark: {
     bg: '#0B0F14', sf: '#10161E', sf2: '#161D27', bd: '#1E2733', bd2: '#2A3646',
@@ -27,24 +28,12 @@ export const PALETTE = {
 export type Palette = (typeof PALETTE)[ThemeMode];
 
 const mode = ref<ThemeMode>(document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-
-function applyChartDefaults(p: Palette) {
-  Chart.defaults.color = p.mu;
-  Chart.defaults.borderColor = p.grid;
-  Chart.defaults.font.family = "'Noto Sans TC', 'Space Grotesk', sans-serif";
-  // The tooltip defaults only exist once the plugin is registered; set() creates the path either way.
-  Chart.defaults.set('plugins.tooltip', { backgroundColor: p.tooltip });
-  // Charts that don't build their options from the palette (air box pages) pick up the new defaults here.
-  Object.values(Chart.instances).forEach((chart) => chart.update('none'));
-}
-
-applyChartDefaults(PALETTE[mode.value]);
+export const themeMode = mode;
 
 function setMode(next: ThemeMode) {
   mode.value = next;
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem(KEY, next); } catch { /* the choice just lasts for this visit */ }
-  applyChartDefaults(PALETTE[next]);
 }
 
 export function useTheme() {

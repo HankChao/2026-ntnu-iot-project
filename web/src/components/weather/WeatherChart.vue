@@ -28,6 +28,7 @@
 </template>
 
 <script setup lang="ts">
+import '../../utils/chartTheme';
 // Stored outdoor observations of the fixed CWA station over a window, one field at a time.
 // With `range` the window is fixed (a drying record); without it the viewer picks 24 h / 3 d / 7 d up to now.
 import { computed, onUnmounted, ref, watch } from 'vue';

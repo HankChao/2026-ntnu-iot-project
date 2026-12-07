@@ -107,6 +107,7 @@ import { HISTORY_MAX_MS, downloadRawCsv, fetchRawHistory, type RawHistory } from
 import { useClothesMock, type SessionDetail } from '../composables/useClothesMock';
 import { dryingApi } from '../composables/useDrying';
 import { clock, formatTime, monthDay, shortDuration } from '../utils/format';
+import { onReconnect, subscribe } from '../realtime/wsClient';
 
 const MIN = 60000;
 const route = useRoute();
@@ -122,6 +123,7 @@ const when = (at: number) => `${monthDay(at)} ${clock(at)}`;
 
 async function loadDetail() {
   try {
+    lastReadingAt.value = Date.now();
     detail.value = await dryingApi.getSession(id.value);
     loadError.value = '';
   } catch (err) {
@@ -139,7 +141,10 @@ const resultTone = computed(() => !ended.value ? 'ac-tx' : detail.value?.outcome
 const history = ref<RawHistory | null>(null);
 const historyError = ref('');
 const historyLoading = ref(false);
-const fullEnd = computed(() => detail.value ? detail.value.endedAt ?? Date.now() : 0);
+// An active session's curves end at its clip's newest reading (/ws clothes_raw); a demo session has
+// no readings, so it follows the page clock (useClothesMock's now).
+const lastReadingAt = ref(Date.now());
+const fullEnd = computed(() => !detail.value ? 0 : detail.value.endedAt ?? (detail.value.demo ? mock.now.value : lastReadingAt.value));
 const clipped = computed(() => !!detail.value && fullEnd.value - detail.value.startedAt > HISTORY_MAX_MS);
 const chartRange = computed(() => {
   const start = detail.value?.startedAt ?? Date.now();
@@ -182,9 +187,29 @@ const liveErrorMin = computed(() => lastLive.value && actualDryAt.value ? Math.a
 
 const loadAll = async () => { await loadDetail(); await Promise.all([loadHistory(), loadPrediction()]); };
 watch(id, loadAll, { immediate: true });
-// A drying session keeps growing: refresh it every minute (the clip reports about once a minute).
-const timer = setInterval(() => { if (detail.value && !ended.value) void loadAll(); }, 60000);
-onUnmounted(() => clearInterval(timer));
+// A drying session keeps growing. Nothing is polled (docs/REALTIME.md): a new reading of this clip
+// extends the curves, a new prediction reloads the record and its prediction, a change to this record
+// from another tab reloads everything, and so does reconnecting.
+const active = () => !!detail.value && !ended.value;
+let readingTimer: ReturnType<typeof setTimeout> | undefined;
+const stops = [
+  subscribe('clothes_raw', (message) => {
+    if (!active() || detail.value!.demo || message.clip_id !== detail.value!.clipId) return;
+    lastReadingAt.value = Math.max(Date.now(), Date.parse(message.timestamp));
+    clearTimeout(readingTimer);
+    readingTimer = setTimeout(() => { void loadHistory(); }, 300);
+  }),
+  subscribe('prediction_changed', (message) => {
+    if (message.sessions && active() && !detail.value!.demo) void loadDetail().then(loadPrediction);
+  }),
+  subscribe('drying_changed', (message) => {
+    if ((message.entity === 'session' && message.id === id.value) || message.entity === 'demo') void loadAll();
+  }),
+  onReconnect(() => { void loadAll(); }),
+];
+// Demo curves come from the generator: follow the page clock while the demo session is drying.
+watch(() => (active() && detail.value!.demo ? mock.now.value : null), (now) => { if (now) void loadHistory(); });
+onUnmounted(() => { stops.forEach((stop) => stop()); clearTimeout(readingTimer); });
 
 // ---------------------------------------------------------------- CSV
 const exporting = ref(false);

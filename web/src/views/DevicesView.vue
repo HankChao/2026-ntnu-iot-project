@@ -129,8 +129,7 @@ import type { ClipReading } from '../composables/useDrying';
 import { ohmText, type Divider } from '../utils/resistance';
 import { gramText, type Scale } from '../utils/weight';
 import { demoDividers, demoScales } from '../utils/demoSensor';
-import { useWebSocket } from '../composables/useWebSocket';
-import { apiFetch } from '../composables/useAuth';
+import { useDevices } from '../composables/useDevices';
 import { agoText, clock, dayLabel, formatAir, formatRaw, minutesText } from '../utils/format';
 
 const { connectionText } = useClothesLive();
@@ -159,11 +158,10 @@ const rawLine = (reading: ClipReading | null, dividers: Divider[], scales: Scale
   ? [gramText(reading.hx711_raw, new Date(reading.timestamp).getTime(), scales) ?? formatRaw(reading.hx711_raw), ohmText(reading.ads1115_raw, new Date(reading.timestamp).getTime(), dividers) ?? formatRaw(reading.ads1115_raw),
     formatRaw(reading.touch_raw)].join(' / ') : '—';
 
-// ----- real air boxes (moved here from the old /air dashboard)
-interface AirDevice { device_id: string; display_name?: string; version?: string; online: boolean; last_seen?: string }
-type AirSensor = { temp?: number; humi?: number; co2?: number; pm25_ae?: number };
-const airDevices = ref<AirDevice[]>([]);
-const airLatest = ref<Record<string, AirSensor>>({});
+// ----- real air boxes: one request for the list with each box's newest reading, then /ws (useDevices)
+const { devices: airDevices, loading: airLoading, error: airError, connected: wsConnected } = useDevices();
+const airLatest = computed(() => Object.fromEntries(airDevices.value.map((d) => [d.device_id, d.latest ?? undefined])) as
+  Record<string, { temp?: number; humi?: number; co2?: number; pm25_ae?: number } | undefined>);
 const airFilter = ref<'all' | 'online' | 'offline'>('all');
 const airQuery = ref('');
 const airOnline = computed(() => airDevices.value.filter((d) => d.online).length);
@@ -173,40 +171,9 @@ const shownAir = computed(() => {
     (airFilter.value === 'all' || d.online === (airFilter.value === 'online'))
     && (!q || d.device_id.toLowerCase().includes(q) || (d.display_name ?? '').toLowerCase().includes(q)));
 });
-
-// Live telemetry stream, same handling as the old dashboard.
-const { isConnected: wsConnected } = useWebSocket((msg) => {
-  if (!msg.device_id) return;
-  const target = airDevices.value.find((d) => d.device_id === msg.device_id);
-  if (msg.type === 'sensor') airLatest.value[msg.device_id] = msg.sensor;
-  else if (msg.type === 'online') {
-    if (target) { target.online = Boolean(msg.online); target.last_seen = msg.timestamp; } else void loadAir();
-  } else if (msg.type === 'status' && target) target.version = msg.version;
-});
-const airLoading = ref(true);
-const airError = ref('');
-let airTimer: ReturnType<typeof setInterval> | undefined;
-async function loadAir() {
-  try {
-    const res = await apiFetch('/api/v1/devices', { cache: 'no-store' });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error);
-    airDevices.value = [...data.devices].sort((a: AirDevice, b: AirDevice) => a.device_id.localeCompare(b.device_id));
-    await Promise.all(airDevices.value.map(async (d) => {
-      try {
-        const r = await apiFetch(`/api/v1/devices/${d.device_id}/sensor/latest`, { cache: 'no-store' });
-        const s = await r.json();
-        if (s.success && s.data) airLatest.value[d.device_id] = s.data;
-      } catch { /* keep the last reading */ }
-    }));
-    airError.value = '';
-  } catch {
-    airError.value = '無法讀取空氣盒子清單，請檢查後端。';
-  } finally { airLoading.value = false; }
-}
 let stopFirmware: (() => void) | undefined;
-onMounted(() => { void loadAir(); airTimer = setInterval(loadAir, 30000); stopFirmware = firmware.watch(); });
-onUnmounted(() => { clearInterval(airTimer); stopFirmware?.(); });
+onMounted(() => { stopFirmware = firmware.watch(); });
+onUnmounted(() => { stopFirmware?.(); });
 
 const onlineCount = computed(() => clips.value.filter((c) => c.status.online).length + airDevices.value.filter((d) => d.online).length);
 const totalCount = computed(() => clips.value.length + airDevices.value.length);

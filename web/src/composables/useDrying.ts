@@ -3,14 +3,24 @@
 // (?demo=include) while the demo data setting is on, and every row keeps its `demo` flag
 // so pages can label it. Writes go to the server; the page changes only after they succeed.
 //
-// Module-level store: pages call useDrying() from setup; polling runs while one is mounted.
+// Module-level store: pages call useDrying() from setup. Nothing is polled:
+//   - everything is loaded when the first page opens (and when the demo switch changes);
+//   - after a write, only what that write can change is reloaded (see `write`);
+//   - other tabs' writes arrive as /ws `drying_changed` and reload the same way;
+//   - each clip's newest reading and online state follow /ws `clothes_raw`;
+//   - the active sessions' `live` (the predictor's prediction) is reloaded on /ws `prediction_changed`;
+//   - after the socket reconnects, everything is reloaded.
+// Records (ended sessions): the newest RECENT_LIMIT are always loaded (overview, demo curves);
+// pages that list or average the whole history ask for it with useDrying({ fullHistory: true }).
 import type { Divider } from '../utils/resistance';
 import type { Scale } from '../utils/weight';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { Material, StyleKey } from '../constants/garments';
 import type { Field } from './useClothesData';
 import { useSettings } from './useSettings';
-import { apiFetch } from './useAuth';
+import { clothesLiveState } from './useClothesData';
+import { dryingApi as api, type DryWeightBody } from '../api/drying.api';
+import { onReconnect, subscribe, type ClothesRawMessage, type DryingChangedMessage, type PredictionChangedMessage } from '../realtime/wsClient';
 
 export interface Garment {
   id: string; name: string; style: StyleKey; color: string; material: Material;
@@ -47,7 +57,8 @@ export interface Clip {
 }
 
 const MIN = 60000;
-const API = '/api/v1/clothes';
+const RECENT_LIMIT = 100;
+const FULL_LIMIT = 1000;
 
 const clips = ref<Clip[]>([]);
 const garments = ref<Garment[]>([]);
@@ -57,24 +68,7 @@ const loaded = ref(false);
 const loadError = ref('');
 
 const { settings } = useSettings();
-const demoQuery = () => (settings.demo_data ? '?demo=include' : '');
-// Own fetch helper (not useClothesData's request), so leaving a live page never aborts a write here.
-async function request(path: string, init: { method?: string; body?: unknown } = {}) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await apiFetch(path, {
-      cache: 'no-store', signal: controller.signal, method: init.method,
-      headers: init.body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    });
-    const data = await response.json().catch(() => null);
-    if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-    return data;
-  } catch (err) {
-    throw (err as Error).name === 'AbortError' ? new Error('伺服器沒有回應') : err;
-  } finally { clearTimeout(timeout); }
-}
+const includeDemo = () => settings.demo_data;
 
 const ms = (value: string | null) => (value ? new Date(value).getTime() : 0);
 
@@ -107,99 +101,166 @@ const toDetail = (s: any): SessionDetail => ({
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
-let loadId = 0;
-export async function refreshDrying() {
-  const id = ++loadId;
-  const q = demoQuery();
+// ---------------------------------------------------------------- loading
+type Part = 'clips' | 'garments' | 'sessions' | 'records';
+const ALL: Part[] = ['clips', 'garments', 'sessions', 'records'];
+let fullHistoryUsers = 0;
+const recordLimit = () => (fullHistoryUsers ? FULL_LIMIT : RECENT_LIMIT);
+
+// Each part keeps only the answer of its newest request (a slow old answer never overwrites a newer one).
+const requestIds: Record<Part, number> = { clips: 0, garments: 0, sessions: 0, records: 0 };
+const loaders: Record<Part, () => Promise<() => void>> = {
+  clips: async () => { const d = await api.clips(includeDemo()); return () => { clips.value = d.clips.map(toClip); }; },
+  garments: async () => { const d = await api.garments(includeDemo()); return () => { garments.value = d.garments.map(toGarment); }; },
+  sessions: async () => { const d = await api.activeSessions(includeDemo()); return () => { sessions.value = d.sessions.map(toSession); }; },
+  records: async () => { const d = await api.records(includeDemo(), recordLimit()); return () => { records.value = d.records.map(toRecord); }; },
+};
+
+// Reloads the given parts together, so the page never shows them out of step with each other.
+async function load(parts: Part[]) {
+  const ids = parts.map((part) => ++requestIds[part]);
   try {
-    const [c, g, a, r] = await Promise.all([
-      request(`${API}/clips${q}`), request(`${API}/garments${q}`),
-      request(`${API}/sessions/active${q}`), request(`${API}/sessions${q ? `${q}&` : '?'}limit=1000`),
-    ]);
-    if (id !== loadId) return;  // a newer load (e.g. after the demo switch) already started
-    clips.value = c.clips.map(toClip);
-    garments.value = g.garments.map(toGarment);
-    sessions.value = a.sessions.map(toSession);
-    records.value = r.records.map(toRecord);
-    loaded.value = true; loadError.value = '';
+    const apply = await Promise.all(parts.map((part) => loaders[part]()));
+    parts.forEach((part, i) => { if (ids[i] === requestIds[part]) apply[i](); });
+    if (parts.length === ALL.length) loaded.value = true;
+    loadError.value = '';
   } catch (err) {
-    if (id === loadId) loadError.value = `無法讀取衣物與晾衣紀錄：${(err as Error).message}`;
+    if (parts.every((part, i) => ids[i] === requestIds[part])) loadError.value = `無法讀取衣物與晾衣紀錄：${(err as Error).message}`;
   }
 }
+
+export const refreshDrying = () => load(ALL);
 // The demo switch changes what the server sends.
 watch(() => settings.demo_data, () => { void refreshDrying(); });
 
-// Every write reloads everything afterwards, so counts and predictions come from the server.
-async function write<T>(path: string, method: string, body?: unknown): Promise<T> {
-  const data = await request(`${API}${path}`, { method, body });
-  await refreshDrying();
-  return data as T;
+// ---------------------------------------------------------------- writes
+// While a write (and the reload after it) is under way, drying_changed messages are not acted on:
+// the reload that follows the write already covers its own change and anything committed before it.
+let writing = 0;
+async function write<T>(send: () => Promise<T>, reload: Part[]): Promise<T> {
+  writing++;
+  try {
+    const data = await send();
+    await load(reload);
+    return data;
+  } finally { writing--; }
 }
 
 export const dryingApi = {
   async addGarment(draft: GarmentDraft, demo: boolean) {
-    const data = await write<{ garment: unknown }>('/garments', 'POST', { ...draft, is_demo: demo });
+    const data = await write(() => api.addGarment({ ...draft, is_demo: demo }), ['garments']);
     return toGarment(data.garment);
   },
-  updateGarment: (id: string, patch: Partial<GarmentDraft>) => write(`/garments/${encodeURIComponent(id)}`, 'PATCH', patch),
-  deleteGarment: (id: string) => write(`/garments/${encodeURIComponent(id)}`, 'DELETE'),
+  // The garment's name, style and material show on its sessions and records too.
+  updateGarment: (id: string, patch: Partial<GarmentDraft>) => write(() => api.patchGarment(id, patch), ['garments']),
+  deleteGarment: (id: string) => write(() => api.deleteGarment(id), ['garments']),
   async getSession(id: string) {
-    const data = await request(`${API}/sessions/${encodeURIComponent(id)}`);
+    const data = await api.session(id);
     return toDetail(data.session);
   },
   async updateRecord(id: string, patch: RecordPatch) {
-    const data = await write<{ session: unknown }>(`/sessions/${encodeURIComponent(id)}`, 'PATCH', patch);
+    const data = await write(() => api.patchRecord(id, patch), ['records', 'garments']);
     return toDetail(data.session);
   },
-  deleteRecord: (id: string) => write(`/sessions/${encodeURIComponent(id)}`, 'DELETE'),
+  deleteRecord: (id: string) => write(() => api.deleteRecord(id), ['records', 'garments']),
   // demo (demo clips only): curve seed, and how many minutes ago the garment was hung up.
   async startSession(clipId: string, garment: { id: string } | GarmentDraft, demo?: { seed: number; elapsed_min: number }) {
-    const body = { ...('id' in garment ? { clip_id: clipId, garment_id: garment.id } : { clip_id: clipId, garment }), ...(demo ? { demo } : {}) };
-    const data = await write<{ session: unknown }>('/sessions', 'POST', body);
+    const body = { clip_id: clipId, ...('id' in garment ? { garment_id: garment.id } : { garment }), ...(demo ? { demo } : {}) };
+    // A garment given inline is created with the session; garments also carry `busy`.
+    const data = await write(() => api.startSession(body), ['sessions', 'garments']);
     return toSession(data.session);
   },
-  swapGarment: (sessionId: string, garmentId: string) =>
-    write(`/sessions/${encodeURIComponent(sessionId)}/garment`, 'PATCH', { garment_id: garmentId }),
+  swapGarment: (sessionId: string, garmentId: string) => write(() => api.swapGarment(sessionId, garmentId), ['sessions', 'garments']),
   endSession: (sessionId: string, outcome: 'dry' | 'early' | 'cancel') =>
-    write(`/sessions/${encodeURIComponent(sessionId)}/end`, 'POST', { outcome }),
-  setClipMethod: (clipId: string, method: Field) => write(`/clips/${encodeURIComponent(clipId)}`, 'PATCH', { predict_method: method }),
-  setClipWeight: (clipId: string, grams: number | null) => write(`/clips/${encodeURIComponent(clipId)}`, 'PATCH', { clip_weight_g: grams }),
+    write(() => api.endSession(sessionId, outcome), outcome === 'cancel' ? ['sessions', 'garments'] : ['sessions', 'garments', 'records']),
+  setClipMethod: (clipId: string, method: Field) => write(() => api.patchClip(clipId, { predict_method: method }), ['clips']),
+  setClipWeight: (clipId: string, grams: number | null) => write(() => api.patchClip(clipId, { clip_weight_g: grams }), ['clips']),
   // 'clip': read the clip's weight now (the dry garment hanging on it); 'manual': grams of the garment alone.
-  setDryWeight: (garmentId: string, body: { source: 'clip'; clip_id: string } | { source: 'manual'; clip_id: string; grams: number }) =>
-    write(`/garments/${encodeURIComponent(garmentId)}/dry-weight`, 'POST', body),
-  clearDryWeight: (garmentId: string) => write(`/garments/${encodeURIComponent(garmentId)}/dry-weight`, 'DELETE'),
-  removeClip: (clipId: string) => write(`/clips/${encodeURIComponent(clipId)}`, 'DELETE'),
+  setDryWeight: (garmentId: string, body: DryWeightBody) => write(() => api.setDryWeight(garmentId, body), ['garments']),
+  clearDryWeight: (garmentId: string) => write(() => api.clearDryWeight(garmentId), ['garments']),
+  // A demo clip goes with its demo sessions and records.
+  removeClip: (clipId: string) => write(() => api.deleteClip(clipId), ALL),
   addDivider: (clipId: string, divider: { since: string; divider_ohm: number; open_count: number }) =>
-    write(`/clips/${encodeURIComponent(clipId)}/dividers`, 'POST', divider),
-  deleteDivider: (clipId: string, dividerId: string) =>
-    write(`/clips/${encodeURIComponent(clipId)}/dividers/${encodeURIComponent(dividerId)}`, 'DELETE'),
+    write(() => api.addDivider(clipId, divider), ['clips']),
+  deleteDivider: (clipId: string, dividerId: string) => write(() => api.deleteDivider(clipId, dividerId), ['clips']),
   addScale: (clipId: string, scale: { since: string; tare_count: number; counts_per_gram: number }) =>
-    write(`/clips/${encodeURIComponent(clipId)}/scales`, 'POST', scale),
-  deleteScale: (clipId: string, scaleId: string) =>
-    write(`/clips/${encodeURIComponent(clipId)}/scales/${encodeURIComponent(scaleId)}`, 'DELETE'),
-  resetDemo: () => write('/demo/reset', 'POST'),
+    write(() => api.addScale(clipId, scale), ['clips']),
+  deleteScale: (clipId: string, scaleId: string) => write(() => api.deleteScale(clipId, scaleId), ['clips']),
+  resetDemo: () => write(() => api.resetDemo(), ALL),
 };
 
-// ---------------------------------------------------------------- polling (ref-counted)
+// ---------------------------------------------------------------- realtime
+// Another tab (or a clip registering) changed something: reload what that kind of change touches.
+const CHANGED: Record<DryingChangedMessage['entity'], Part[]> = {
+  clip: ['clips'], garment: ['garments'], session: ['sessions', 'garments', 'records'], demo: ALL,
+};
+let pendingParts = new Set<Part>();
+let changeTimer: ReturnType<typeof setTimeout> | undefined;
+function onDryingChanged(message: DryingChangedMessage) {
+  if (writing) return;
+  const parts = message.entity === 'clip' && message.action === 'delete' ? ALL : CHANGED[message.entity] ?? ALL;
+  parts.forEach((part) => pendingParts.add(part));
+  // Several messages in a row (e.g. a demo reset) become one reload.
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => { const next = [...pendingParts]; pendingParts = new Set(); void load(next); }, 150);
+}
+
+// The predictor wrote a new prediction (or one went stale, or the switch changed): the active
+// sessions carry `live`, so reload only those.
+function onPredictionChanged(message: PredictionChangedMessage) {
+  if (!message.sessions || writing) return;
+  pendingParts.add('sessions');
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => { const next = [...pendingParts]; pendingParts = new Set(); void load(next); }, 150);
+}
+
+// A clip's newest reading; it is online while its readings are fresh (the server's stale_after_ms).
+function onClothesRaw(message: ClothesRawMessage) {
+  const clip = clips.value.find((c) => c.id === message.clip_id);
+  if (!clip) return;
+  if (clip.latest && Date.parse(clip.latest.timestamp) >= Date.parse(message.timestamp)) return;
+  clip.latest = { timestamp: message.timestamp, hx711_raw: message.hx711_raw, ads1115_raw: message.ads1115_raw, touch_raw: message.touch_raw };
+  clip.online = true;
+}
+function expireOnline() {
+  const now = Date.now();
+  for (const clip of clips.value) {
+    if (clip.online && !clip.demo && clip.latest && now - Date.parse(clip.latest.timestamp) > clothesLiveState.staleAfterMs.value) clip.online = false;
+  }
+}
+
+// ---------------------------------------------------------------- page registration (ref-counted)
 let users = 0;
-let timer: ReturnType<typeof setInterval> | undefined;
+let stop: Array<() => void> = [];
+let onlineTimer: ReturnType<typeof setInterval> | undefined;
 
 const byId = <T extends { id: string }>(list: T[]) => new Map(list.map((item) => [item.id, item]));
 const garmentMap = computed(() => byId(garments.value));
 
-export function useDrying() {
+// fullHistory: the page needs every record (up to FULL_LIMIT), not just the recent ones.
+export function useDrying(options: { fullHistory?: boolean } = {}) {
   onMounted(() => {
     users++;
-    void refreshDrying();
-    if (users === 1) timer = setInterval(() => { void refreshDrying(); }, 30000);
+    if (options.fullHistory) fullHistoryUsers++;
+    if (users === 1) {
+      stop = [subscribe('drying_changed', onDryingChanged), subscribe('prediction_changed', onPredictionChanged), subscribe('clothes_raw', onClothesRaw), onReconnect(() => { void refreshDrying(); })];
+      onlineTimer = setInterval(expireOnline, 15000);
+      void refreshDrying();
+    } else if (options.fullHistory && fullHistoryUsers === 1 && records.value.length >= RECENT_LIMIT) {
+      void load(['records']);  // there may be more than the recent ones already loaded
+    }
   });
   onUnmounted(() => {
     users--;
-    if (!users) clearInterval(timer);
+    if (options.fullHistory) fullHistoryUsers--;
+    if (!users) {
+      stop.forEach((off) => off()); stop = [];
+      clearInterval(onlineTimer);
+    }
   });
   return { clips, garments, sessions, records, loaded, loadError, garmentMap, refreshDrying, ...dryingApi };
 }
 
-// Read-only access without starting the poll (for composables).
+// Read-only access without registering a page (for composables).
 export const dryingState = { clips, garments, sessions, records, loaded, loadError, garmentMap };
 export const dryAtOf = (session: Session) => session.startedAt + session.totalMin * MIN;

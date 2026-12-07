@@ -40,7 +40,7 @@ import DemoTag from '../components/clothes/DemoTag.vue';
 import { useClothesMock } from '../composables/useClothesMock';
 import { TAIPEI_MS, monthDay, shortDuration } from '../utils/format';
 
-const mock = useClothesMock();
+const mock = useClothesMock({ fullHistory: true });  // every record, not just the recent ones
 const router = useRouter();
 const open = (id: string) => { void router.push(`/sessions/${id}`); };
 // With the demo on, demo rows are listed (labelled) next to the real ones.

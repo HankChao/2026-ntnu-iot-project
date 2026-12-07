@@ -3,7 +3,7 @@
 // value replaces it as soon as it arrives. Saving goes to the server first and only changes
 // the local state once the server has stored it.
 import { reactive, ref } from 'vue';
-import { apiFetch } from './useAuth';
+import { settingsApi } from '../api/settings.api';
 
 // prediction_enabled: live predictions from the predictor service; off = starting estimate only.
 // predict_retrain_hour: daily retrain hour (Taipei), predict_retrain_delay_min: minutes after a new record; null = off.
@@ -35,14 +35,7 @@ function apply(value: Settings) {
 }
 
 async function call(method: 'GET' | 'PATCH', body?: Partial<Settings>): Promise<Settings> {
-  const response = await apiFetch('/api/v1/settings', {
-    method, cache: 'no-store',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json().catch(() => null);
-  if (!response.ok || !data?.success) throw new Error(data?.error || `HTTP ${response.status}`);
-  return data.settings;
+  return (method === 'GET' ? await settingsApi.get() : await settingsApi.patch(body ?? {})).settings;
 }
 
 let loading: Promise<Settings | null> | null = null;

@@ -140,7 +140,7 @@
 import { computed, ref, onMounted } from 'vue';
 import { useClothesMock } from '../composables/useClothesMock';
 import { useSettings } from '../composables/useSettings';
-import { apiFetch } from '../composables/useAuth';
+import { settingsApi } from '../api/settings.api';
 import StationDialog from '../components/weather/StationDialog.vue';
 import PredictionSettings from '../components/settings/PredictionSettings.vue';
 import type { PredictorStatus } from '../composables/usePrediction';
@@ -149,7 +149,7 @@ import { formatTime } from '../utils/format';
 
 const { demoEnabled, setDemoEnabled } = useClothesMock();
 const { settings, settingsError, saveSettings } = useSettings();
-// Shared with the prediction card (it polls the status), shown in the health list too.
+// Shared with the prediction card (it follows /ws prediction_changed), shown in the health list too.
 const predictorStatus = ref<PredictorStatus | null>(null);
 const predictorText = computed(() => {
   const s = predictorStatus.value;
@@ -199,15 +199,9 @@ const stats = ref<any>({});
 
 async function checkHealthAndStats() {
   try {
-    const [hRes, sRes] = await Promise.all([
-      apiFetch('/api/v1/system/health'),
-      apiFetch('/api/v1/system/stats'),
-    ]);
-    health.value = await hRes.json();
-    const sData = await sRes.json();
-    if (sData.stats) {
-      stats.value = sData.stats;
-    }
+    const [healthData, statsData] = await Promise.all([settingsApi.health(), settingsApi.stats()]);
+    health.value = healthData;
+    if (statsData.stats) stats.value = statsData.stats;
   } catch (err) {
     console.error('Fetch health/stats failed:', err);
   }

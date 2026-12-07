@@ -27,6 +27,7 @@
 </template>
 
 <script setup lang="ts">
+import '../../utils/chartTheme';
 // Raw sensor curves (weight / resistance / capacitance as raw counts) plus the paired air box's
 // temperature and humidity, over a fixed time window. Pass a range-select plugin to make them selectable.
 import { computed } from 'vue';
@@ -109,14 +110,21 @@ function plotOhm(count: number | null, time: number): number | null {
   return Number.isFinite(value) ? Math.max(value, 1000) : ohmMax(d);
 }
 
+// Each reading's time as a number, parsed once per data change and shared by the three sensor charts
+// (and the divider / scale lookups), instead of once per chart per point.
+const recordTimes = computed(() => props.records.map((record) => Date.parse(record.timestamp)));
+const airTimes = computed(() => props.airRecords.map((reading) => Date.parse(reading.timestamp)));
+
 function chartData(sensor: Sensor) {
   const points: { x: number; y: number | null }[] = [];
   let previous: number | undefined;
   // Break the line only where data was interrupted (the clip reports about once a minute),
   // or across more than ~2 averaged buckets.
   const gapMs = Math.max(props.staleAfterMs, props.bucketSeconds * 2500);
-  for (const record of props.records) {
-    const time = new Date(record.timestamp).getTime();
+  const times = recordTimes.value;
+  for (let i = 0; i < props.records.length; i++) {
+    const record = props.records[i];
+    const time = times[i];
     if (previous !== undefined && time - previous > gapMs) points.push({ x: previous + 1, y: null });
     const raw = record[sensor.key];
     points.push({ x: time, y: ohm(sensor.key) ? plotOhm(raw, time) : gram(sensor.key) ? plotGram(raw, time) : raw });
@@ -178,8 +186,10 @@ const envChartData = computed(() => {
   const series = (key: 'temp' | 'humi') => {
     const points: { x: number; y: number | null }[] = [];
     let previous: number | undefined;
-    for (const reading of props.airRecords) {
-      const time = new Date(reading.timestamp).getTime();
+    const times = airTimes.value;
+    for (let i = 0; i < props.airRecords.length; i++) {
+      const reading = props.airRecords[i];
+      const time = times[i];
       // The box reports about once a minute; break the line if it went quiet for over 5 minutes.
       if (previous !== undefined && time - previous > 5 * 60000) points.push({ x: previous + 1, y: null });
       points.push({ x: time, y: reading[key] });

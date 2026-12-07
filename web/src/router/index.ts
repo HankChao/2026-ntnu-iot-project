@@ -1,38 +1,25 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import OverviewView from '../views/OverviewView.vue';
-import DevicesView from '../views/DevicesView.vue';
-import ClipDetailView from '../views/ClipDetailView.vue';
-import SessionsView from '../views/SessionsView.vue';
-import GarmentsView from '../views/GarmentsView.vue';
-import GarmentDetailView from '../views/GarmentDetailView.vue';
-import SessionDetailView from '../views/SessionDetailView.vue';
-import SessionTimeEditView from '../views/SessionTimeEditView.vue';
-import StartFlowView from '../views/StartFlowView.vue';
-import HistoryView from '../views/HistoryView.vue';
-import DeviceDetailView from '../views/DeviceDetailView.vue';
-import SettingsView from '../views/SettingsView.vue';
-import WeatherView from '../views/WeatherView.vue';
-import LoginView from '../views/LoginView.vue';
 import { checkSession, useAuth } from '../composables/useAuth';
 
+// Every page is its own chunk, loaded when first visited (Chart.js only comes with the pages that draw charts).
 const routes = [
-  { path: '/login', name: 'Login', component: LoginView, meta: { public: true } },
+  { path: '/login', name: 'Login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
   // 智慧衣夾
-  { path: '/', name: 'Overview', component: OverviewView },
-  { path: '/start', name: 'StartFlow', component: StartFlowView },
-  { path: '/devices', name: 'Devices', component: DevicesView },
-  { path: '/clips/:id', name: 'ClipDetail', component: ClipDetailView },
+  { path: '/', name: 'Overview', component: () => import('../views/OverviewView.vue') },
+  { path: '/start', name: 'StartFlow', component: () => import('../views/StartFlowView.vue') },
+  { path: '/devices', name: 'Devices', component: () => import('../views/DevicesView.vue') },
+  { path: '/clips/:id', name: 'ClipDetail', component: () => import('../views/ClipDetailView.vue') },
   // 衣物管理：衣物列表 → 衣物詳細；全部晾衣紀錄 → 單筆紀錄
-  { path: '/garments', name: 'Garments', component: GarmentsView },
-  { path: '/garments/:id', name: 'GarmentDetail', component: GarmentDetailView },
-  { path: '/sessions', name: 'Sessions', component: SessionsView },
-  { path: '/sessions/:id', name: 'SessionDetail', component: SessionDetailView },
-  { path: '/sessions/:id/time', name: 'SessionTimeEdit', component: SessionTimeEditView },
-  { path: '/weather', name: 'Weather', component: WeatherView },
+  { path: '/garments', name: 'Garments', component: () => import('../views/GarmentsView.vue') },
+  { path: '/garments/:id', name: 'GarmentDetail', component: () => import('../views/GarmentDetailView.vue') },
+  { path: '/sessions', name: 'Sessions', component: () => import('../views/SessionsView.vue') },
+  { path: '/sessions/:id', name: 'SessionDetail', component: () => import('../views/SessionDetailView.vue') },
+  { path: '/sessions/:id/time', name: 'SessionTimeEdit', component: () => import('../views/SessionTimeEditView.vue') },
+  { path: '/weather', name: 'Weather', component: () => import('../views/WeatherView.vue') },
   // 空氣盒子（MAPS）：清單併入設備狀況
-  { path: '/devices/:id', name: 'DeviceDetail', component: DeviceDetailView },
-  { path: '/history', name: 'History', component: HistoryView },
-  { path: '/settings', name: 'Settings', component: SettingsView },
+  { path: '/devices/:id', name: 'DeviceDetail', component: () => import('../views/DeviceDetailView.vue') },
+  { path: '/history', name: 'History', component: () => import('../views/HistoryView.vue') },
+  { path: '/settings', name: 'Settings', component: () => import('../views/SettingsView.vue') },
   // 舊網址
   { path: '/air', redirect: '/devices' },
 ];
