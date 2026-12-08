@@ -64,14 +64,17 @@ const loadedAt = Date.now();
 // ---------------------------------------------------------------- derived helpers
 // Demo moisture only (the real clip has no moisture estimate yet): the water left in the simulated
 // weight curve of the session (utils/demoSensor.ts), which reaches DRY_THRESHOLD at startedAt + totalMin.
+// Demo sessions always have a garment and so a starting estimate (totalMin).
+const demoOf = (session: Session): DemoSession => ({ ...session, totalMin: session.totalMin ?? 0 });
 export function moistureAt(session: Session, at: number) {
-  return Math.round(demoMoisture(session, at));
+  return Math.round(demoMoisture(demoOf(session), at));
 }
-export const moistureCurve = (session: Session) => (at: number) => demoMoisture(session, at);
+export const moistureCurve = (session: Session) => (at: number) => demoMoisture(demoOf(session), at);
 export const dryAt = dryAtOf;
 
 const { clips, garments, sessions, records, garmentMap } = dryingState;
-const garmentById = (id: string): Garment | undefined => garmentMap.value.get(id);
+// undefined for a session without a garment (garmentId null) or a garment that is gone.
+const garmentById = (id: string | null): Garment | undefined => (id ? garmentMap.value.get(id) : undefined);
 const dryCount = (garmentId: string) => garmentById(garmentId)?.dryCount ?? 0;
 
 // Same rule as the server (app/src/clothes/prediction.ts): this garment's average 'dry' time,
@@ -125,9 +128,9 @@ const clipById = (id: string) => devices.value.find((d) => d.id === id);
 // All sessions of a demo clip (drying and ended), for its simulated readings.
 function demoSessionsOf(clipId: string): DemoSession[] {
   return [
-    ...sessions.value.filter((s) => s.clipId === clipId && s.demo).map((s) => ({ id: s.id, startedAt: s.startedAt, totalMin: s.totalMin, seed: s.seed })),
+    ...sessions.value.filter((s) => s.clipId === clipId && s.demo).map((s) => ({ id: s.id, startedAt: s.startedAt, totalMin: s.totalMin ?? 0, seed: s.seed })),
     ...records.value.filter((r) => r.clipId === clipId && r.demo)
-      .map((r) => ({ id: r.id, startedAt: r.startedAt, totalMin: r.predictedMin, endedAt: r.endedAt, seed: r.seed })),
+      .map((r) => ({ id: r.id, startedAt: r.startedAt, totalMin: r.predictedMin ?? 0, endedAt: r.endedAt, seed: r.seed })),
   ];
 }
 const methodOf = (clipId: string): Method => clips.value.find((c) => c.id === clipId)?.predictMethod ?? 'hx711_raw';

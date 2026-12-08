@@ -85,7 +85,7 @@ import GarmentForm from '../components/clothes/GarmentForm.vue';
 import DryWeightPanel from '../components/clothes/DryWeightPanel.vue';
 import { SHAPES, colorName } from '../constants/garments';
 import { useClothesMock, type GarmentDraft } from '../composables/useClothesMock';
-import { clock, monthDay, shortDuration } from '../utils/format';
+import { clock, durationOrDash, monthDay, shortDuration } from '../utils/format';
 
 const route = useRoute();
 const router = useRouter();
@@ -154,12 +154,12 @@ const rows = computed(() => {
   const out = records.value.map((r) => ({
     id: r.id, at: r.startedAt, date: when(r.startedAt), clip: clipName(r.clipId),
     actual: r.actualMin == null ? '—' : shortDuration(r.actualMin), actualTone: r.actualMin == null ? 'muted' : '',
-    predicted: shortDuration(r.predictedMin),
+    predicted: durationOrDash(r.predictedMin),
     result: r.outcome === 'dry' ? '已乾' : '提早收起', resultTone: r.outcome === 'dry' ? '' : 'muted',
   }));
   const s = activeSession.value;
   if (s) out.push({ id: s.id, at: s.startedAt, date: when(s.startedAt), clip: clipName(s.clipId), actual: '晾衣中', actualTone: 'ac-tx',
-    predicted: shortDuration(s.totalMin), result: '晾衣中', resultTone: 'ac-tx' });
+    predicted: durationOrDash(s.totalMin), result: '晾衣中', resultTone: 'ac-tx' });
   return out.sort((a, b) => b.at - a.at);
 });
 const open = (id: string) => { void router.push(`/sessions/${id}`); };

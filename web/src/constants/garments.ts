@@ -1,6 +1,9 @@
 // Garment illustration data, ported from the design canvas (智慧衣夾 介面設計).
 // All paths live in a 300×370 viewBox with the hanger hook at the top.
 
+// A session the clip started by itself, before anyone picked the garment (docs/DRY-DETECTION.md).
+export const UNASSIGNED_GARMENT = '未指定衣物';
+
 export type StyleKey = 'tee' | 'shirt' | 'tank' | 'pants' | 'towel';
 export type Material = '棉' | '聚酯纖維' | '牛仔布' | '羊毛' | '麻' | '毛巾布';
 

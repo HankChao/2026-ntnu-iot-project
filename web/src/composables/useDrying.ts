@@ -32,18 +32,27 @@ export interface Garment {
 }
 export type GarmentDraft = Pick<Garment, 'name' | 'style' | 'color' | 'material'>;
 // seed: demo sessions only, the seed of their simulated sensor curves (utils/demoSensor.ts).
-// live: the prediction shown now (the predictor's, or the starting estimate with source 'baseline').
-export interface Live { source: string; scenario: string | null; etaAt: number; progress: number | null; updatedAt: number | null }
-export interface Session { id: string; clipId: string; garmentId: string; startedAt: number; totalMin: number; demo: boolean; seed: number | null; live: Live | null }
+// live: the prediction shown now (the predictor's, or the starting estimate with source 'baseline';
+// etaAt null: no estimate, the session has no garment yet).
+// garmentId null: the clip started the session itself and nobody picked the garment yet (未指定衣物);
+// then there is no starting estimate either (totalMin / predictedMin null).
+// stage1At / stage2At: when the automatic dryness detection saw "almost dry" / "dry through".
+export interface Live { source: string; scenario: string | null; etaAt: number | null; progress: number | null; updatedAt: number | null }
+export interface Session {
+  id: string; clipId: string; garmentId: string | null; startedAt: number; totalMin: number | null; demo: boolean; seed: number | null;
+  live: Live | null; stage1At: number | null; stage2At: number | null;
+}
 export interface DryRecord {
-  id: string; clipId: string; garmentId: string; startedAt: number; endedAt: number;
-  actualMin: number | null; predictedMin: number; outcome: 'dry' | 'early'; demo: boolean; seed: number | null;
+  id: string; clipId: string; garmentId: string | null; startedAt: number; endedAt: number;
+  actualMin: number | null; predictedMin: number | null; outcome: 'dry' | 'early'; demo: boolean; seed: number | null;
+  stage1At: number | null; stage2At: number | null;
 }
 // One session from GET /sessions/:id: drying (endedAt null) or ended.
 export interface SessionDetail {
-  id: string; clipId: string; garmentId: string; startedAt: number; endedAt: number | null; predictedMin: number;
+  id: string; clipId: string; garmentId: string | null; startedAt: number; endedAt: number | null; predictedMin: number | null;
   actualMin: number | null; outcome: 'dry' | 'early' | null; demo: boolean; seed: number | null;
-  garment: { id: string; name: string; style: StyleKey; color: string; material: Material };
+  garment: { id: string; name: string; style: StyleKey; color: string; material: Material } | null;
+  stage1At: number | null; stage2At: number | null;
 }
 export interface RecordPatch { garment_id?: string; started_at?: string; ended_at?: string }
 export interface ClipReading { timestamp: string; hx711_raw: number | null; ads1115_raw: number | null; touch_raw: number | null }
@@ -71,6 +80,7 @@ const { settings } = useSettings();
 const includeDemo = () => settings.demo_data;
 
 const ms = (value: string | null) => (value ? new Date(value).getTime() : 0);
+const msOrNull = (value: string | null | undefined) => (value ? new Date(value).getTime() : null);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const toClip = (c: any): Clip => ({
@@ -85,19 +95,21 @@ const toGarment = (g: any): Garment => ({
   validRecords: g.valid_records ?? 0,
 });
 const toLive = (l: any): Live | null => (l ? {
-  source: l.source, scenario: l.scenario ?? null, etaAt: ms(l.eta_at), progress: l.progress ?? null, updatedAt: l.updated_at ? ms(l.updated_at) : null,
+  source: l.source, scenario: l.scenario ?? null, etaAt: msOrNull(l.eta_at), progress: l.progress ?? null, updatedAt: l.updated_at ? ms(l.updated_at) : null,
 } : null);
 const toSession = (s: any): Session => ({
-  id: s.id, clipId: s.clip_id, garmentId: s.garment_id, startedAt: ms(s.started_at), totalMin: s.predicted_min, demo: s.is_demo, seed: s.demo_seed ?? null,
-  live: toLive(s.live),
+  id: s.id, clipId: s.clip_id, garmentId: s.garment_id ?? null, startedAt: ms(s.started_at), totalMin: s.predicted_min ?? null, demo: s.is_demo,
+  seed: s.demo_seed ?? null, live: toLive(s.live), stage1At: msOrNull(s.stage1_at), stage2At: msOrNull(s.stage2_at),
 });
 const toRecord = (s: any): DryRecord => ({
-  id: s.id, clipId: s.clip_id, garmentId: s.garment_id, startedAt: ms(s.started_at), endedAt: ms(s.ended_at),
-  actualMin: s.actual_min, predictedMin: s.predicted_min, outcome: s.outcome, demo: s.is_demo, seed: s.demo_seed ?? null,
+  id: s.id, clipId: s.clip_id, garmentId: s.garment_id ?? null, startedAt: ms(s.started_at), endedAt: ms(s.ended_at),
+  actualMin: s.actual_min, predictedMin: s.predicted_min ?? null, outcome: s.outcome, demo: s.is_demo, seed: s.demo_seed ?? null,
+  stage1At: msOrNull(s.stage1_at), stage2At: msOrNull(s.stage2_at),
 });
 const toDetail = (s: any): SessionDetail => ({
-  id: s.id, clipId: s.clip_id, garmentId: s.garment_id, startedAt: ms(s.started_at), endedAt: s.ended_at ? ms(s.ended_at) : null,
-  predictedMin: s.predicted_min, actualMin: s.actual_min, outcome: s.outcome, demo: s.is_demo, seed: s.demo_seed ?? null, garment: s.garment,
+  id: s.id, clipId: s.clip_id, garmentId: s.garment_id ?? null, startedAt: ms(s.started_at), endedAt: s.ended_at ? ms(s.ended_at) : null,
+  predictedMin: s.predicted_min ?? null, actualMin: s.actual_min, outcome: s.outcome, demo: s.is_demo, seed: s.demo_seed ?? null,
+  garment: s.garment ?? null, stage1At: msOrNull(s.stage1_at), stage2At: msOrNull(s.stage2_at),
 });
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
@@ -191,14 +203,16 @@ export const dryingApi = {
 
 // ---------------------------------------------------------------- realtime
 // Another tab (or a clip registering) changed something: reload what that kind of change touches.
+// Notices (useNotices.ts) change nothing here.
 const CHANGED: Record<DryingChangedMessage['entity'], Part[]> = {
-  clip: ['clips'], garment: ['garments'], session: ['sessions', 'garments', 'records'], demo: ALL,
+  clip: ['clips'], garment: ['garments'], session: ['sessions', 'garments', 'records'], demo: ALL, notice: [],
 };
 let pendingParts = new Set<Part>();
 let changeTimer: ReturnType<typeof setTimeout> | undefined;
 function onDryingChanged(message: DryingChangedMessage) {
   if (writing) return;
   const parts = message.entity === 'clip' && message.action === 'delete' ? ALL : CHANGED[message.entity] ?? ALL;
+  if (!parts.length) return;
   parts.forEach((part) => pendingParts.add(part));
   // Several messages in a row (e.g. a demo reset) become one reload.
   clearTimeout(changeTimer);
@@ -263,4 +277,5 @@ export function useDrying(options: { fullHistory?: boolean } = {}) {
 
 // Read-only access without registering a page (for composables).
 export const dryingState = { clips, garments, sessions, records, loaded, loadError, garmentMap };
-export const dryAtOf = (session: Session) => session.startedAt + session.totalMin * MIN;
+// null: no starting estimate (the session has no garment yet).
+export const dryAtOf = (session: Session) => (session.totalMin === null ? null : session.startedAt + session.totalMin * MIN);
