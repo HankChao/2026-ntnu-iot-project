@@ -4,6 +4,7 @@
 //   /clothes            latest, history, export, airboxes
 //   /clothes/clips      /clothes/garments   /clothes/sessions   /clothes/demo   /clothes/firmware
 //   /clothes/prediction (status and retrain requests of the predictor service)
+//   /clothes/notices    (what the dryness detection tells the user)
 // Errors are answered by the app's onError (middleware/error.ts).
 // ==============================================================================
 
@@ -20,6 +21,7 @@ import { clothesRoute } from './clothes.route';
 import { devicesRoute } from './devices.route';
 import { firmwareRoute } from './firmware.route';
 import { garmentsRoute } from './garments.route';
+import { noticesRoute } from './notices.route';
 import { predictionRoute } from './prediction.route';
 import { demoRoute, sessionsRoute } from './sessions.route';
 import { settingsRoute } from './settings.route';
@@ -33,6 +35,7 @@ export const clothesApi = new Hono<AppEnv>()
   .route('/sessions', sessionsRoute)
   .route('/demo', demoRoute)
   .route('/prediction', predictionRoute)
+  .route('/notices', noticesRoute)
   .route('/firmware', firmwareRoute);
 
 export const apiRouter = new Hono<AppEnv>();

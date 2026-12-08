@@ -22,10 +22,10 @@ export interface FirmwareUpdateEvent {
   timestamp: string;
 }
 
-// Something in clips / garments / drying_sessions (or a clip's calibration) was written.
-// A light notice for other tabs to reload; it carries no data.
+// Something in clips / garments / drying_sessions (or a clip's calibration) was written, or a
+// drying notice was created or read ('notice'). A light notice for other tabs to reload; it carries no data.
 export interface DryingChangedEvent {
-  entity: 'clip' | 'garment' | 'session' | 'demo';
+  entity: 'clip' | 'garment' | 'session' | 'demo' | 'notice';
   action: 'create' | 'update' | 'delete';
   id: string | null;
   timestamp: string;

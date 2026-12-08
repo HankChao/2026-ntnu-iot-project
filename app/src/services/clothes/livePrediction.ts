@@ -3,7 +3,8 @@
 // The app only creates the tables (db/schema/prediction.schema.ts) and reads them.
 // The site never depends on the predictor: a session whose newest shown prediction is missing,
 // older than LIVE_MAX_AGE_MS, or switched off in the settings falls back to the starting estimate
-// (predicted_min, the garment's average from prediction.ts), with source 'baseline'.
+// (predicted_min, the garment's average from prediction.ts), with source 'baseline'. A session without
+// a garment (started by the clip itself, 未指定衣物) has no starting estimate: eta_at is null.
 import type { Sql } from '../../db/client';
 import * as prediction from '../../db/repositories/prediction.repo';
 import type { PredictionRow } from '../../db/repositories/prediction.repo';
@@ -21,13 +22,13 @@ export type LiveSource = string;
 export interface Live {
   source: LiveSource;            // 'baseline' = the starting estimate, no live prediction
   scenario: string | null;       // H: the garment has records, N1: measured dry weight, N0: neither
-  eta_at: Date;                  // when the garment is expected to be dry
+  eta_at: Date | null;           // when the garment is expected to be dry; null: no estimate
   progress: number | null;       // 0–1; null without a live prediction
   updated_at: Date | null;       // when the predictor wrote it
 }
 
 // Pure: the live state of one active session.
-export function liveOf(dryAt: Date, row: PredictionRow | null, enabled: boolean, now: number): Live {
+export function liveOf(dryAt: Date | null, row: PredictionRow | null, enabled: boolean, now: number): Live {
   if (enabled && row && now - new Date(row.created_at).getTime() <= LIVE_MAX_AGE_MS) {
     return {
       source: row.method, scenario: row.scenario, eta_at: new Date(row.eta_at),
@@ -43,7 +44,7 @@ async function predictionEnabled(): Promise<boolean> {
 
 // Adds `live` to every active session. Demo sessions always get the baseline (the predictor only
 // handles real clips); ended sessions keep live: null. `sql` is the caller's transaction, if any.
-export async function attachLive<T extends { id: string; ended_at: Date | null; is_demo: boolean; dry_at: Date; live?: Live | null }>(
+export async function attachLive<T extends { id: string; ended_at: Date | null; is_demo: boolean; dry_at: Date | null; live?: Live | null }>(
   sessions: T[], sql?: Sql,
 ): Promise<T[]> {
   const active = sessions.filter((s) => !s.ended_at);
