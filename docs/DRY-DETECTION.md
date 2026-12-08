@@ -51,6 +51,27 @@
 | 換衣服 | 不看跳動方向，只看之後的斜率 | 收乾衣、換濕衣時淨重可能變輕：S3 −103 g、S1 −32 g 都是開始晾 |
 | 去重複 | 15 分鐘內多個候選只留跳幅最大的 | S1、S10 各多一個候選，都在真正開始後 15 分鐘內 |
 
+### 自動開始時的衣物：先建成「未指定衣物」（已決定）
+
+衣夾只知道「掛上了濕的東西」，不知道是哪件衣物，所以自動開始的晾衣 `garment_id` 先留空（`NULL`），畫面顯示「未指定衣物」並提示使用者選；選了以後走現有的 `PATCH /sessions/:id/garment`（換衣物會用 `swappedPrediction` 補上起始估計）。**乾燥判斷和通知不需要知道衣物**（只看三個感測值），所以沒指定也照樣會通知。
+
+不用「建一件叫『未指定衣物』的佔位衣物」，原因：
+
+- `drying_sessions_active_garment_idx` 限制同一件衣物同時只能有一場晾衣中 —— 兩支衣夾同時自動開始就會衝突。
+- 佔位衣物會累積各種衣服的 `dry` 紀錄：起始估計（這件衣物過去的平均）和 predictor 的乾平台先驗都會被混在一起的資料汙染；統計也會多出一件不存在的衣物，等於用假資料冒充真資料。
+
+`garment_id` 改成可以是 `NULL` 會碰到（實作時要一起改，其中 predictor 的部分要先跟負責人確認）：
+
+| 位置 | 現在 | 要改成 |
+| --- | --- | --- |
+| `db/schema/drying.schema.ts` | `garment_id UUID NOT NULL`、`predicted_min INTEGER NOT NULL` | 兩欄都允許 `NULL`（沒有衣物就沒有材質，算不出起始估計），加 migration `016`。複合 FK `(garment_id, is_demo)` 遇到 `NULL` 不檢查；晾衣中的唯一索引也允許多筆 `NULL` |
+| `db/repositories/sessions.repo.ts` | 三個查詢 `JOIN garments` | 改 `LEFT JOIN`，否則未指定的晾衣會從列表消失 |
+| `livePrediction.ts`、前端 `usePrediction.ts` | 起始估計 = `started_at + predicted_min` | `predicted_min` 是 `NULL` 時不顯示預計時間（`NONE`），不能用預設值假裝 |
+| `predictor/src/predictor/db.py` | `active_sessions` 用 `JOIN garments`；`unlabelled`、`labelled` 沒有篩衣物 | `active_sessions` 本來就會跳過（沒衣物就沒有先驗，不預測）；`labelled` 要加 `garment_id IS NOT NULL`，訓練和先驗才不會混進沒有衣物的紀錄。之後補上衣物，紀錄就自動算進那件衣物 |
+| 前端（總覽、開始晾衣、紀錄頁等約 14 個檔案） | 假設每場都有衣物 | 顯示「未指定衣物」＋「選擇衣物」按鈕；總覽版面規則照舊（固定單行、用同樣大小顯示） |
+
+自動開始只在實體衣夾發生（示範衣夾沒有裝置），所以一律 `is_demo = false`；`drying_sessions_active_clip_idx` 已經保證一支衣夾同時只有一場晾衣中。
+
 ## ② 乾燥判斷
 
 ### A. 有起始重量 W0
@@ -169,10 +190,9 @@ k 取 0.10：從頭監測時 k = 0.15、0.20 會提早很多（±1 h 內只剩 5
 
 ## 還沒決定
 
-1. **自動開始時衣物怎麼指定**：衣夾不知道掛的是哪件，但 `drying_sessions` 一定要有 `garment_id`。
-2. **通知管道**：repo 目前沒有任何通知功能。
-3. **和 predictor 標註規則對齊**：標註規則要求最後 30 分鐘斜率 ≥ −2 g/h，第 1 階段用的是「已失水量 × 3%」。很重的衣服（失水 286 g → 8.6 g/h）可能通過第 1 階段、卻被標成 `no_plateau`。要和預測服務的負責人討論是否改成同一套。
-4. **實作位置**：建議放在 app（每收到一筆 `clothes/<id>/raw` 就判斷），不放 predictor —— 網站不能依賴預測服務（`docs/PREDICTION.md`），而這些判斷只要算斜率。
+1. **通知管道**：repo 目前沒有任何通知功能。
+2. **和 predictor 標註規則對齊**：標註規則要求最後 30 分鐘斜率 ≥ −2 g/h，第 1 階段用的是「已失水量 × 3%」。很重的衣服（失水 286 g → 8.6 g/h）可能通過第 1 階段、卻被標成 `no_plateau`。要和預測服務的負責人討論是否改成同一套。
+3. **實作位置**：建議放在 app（每收到一筆 `clothes/<id>/raw` 就判斷），不放 predictor —— 網站不能依賴預測服務（`docs/PREDICTION.md`），而這些判斷只要算斜率。
 
 ## 重跑驗證
 
