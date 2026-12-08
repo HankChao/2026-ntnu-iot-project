@@ -158,8 +158,8 @@ make smoke       # 整合測試，需要 tools/config.json，會寫入測試資�
   - 空氣盒子超過 1 小時沒更新顯示「無數據」；衣服輪播到頭就停，不會繞回另一邊。
 - **衣物管理**：導覽列「衣物管理」包含 `/garments*` 和 `/sessions*`。衣物的名稱、樣式、顏色、材質只在衣物詳細頁編輯（總覽的「編輯衣物」會跳過去）；晾衣中的衣物改了樣式或材質，存好後用 `swapGarment` 重算這次的預測。紀錄頁的曲線用 `components/clothes/RawCharts.vue`、拖曳選取用 `composables/useRangeSelect.ts`（衣夾詳細頁也用同一份），資料用 `useClothesData.ts` 的 `fetchRawHistory`／`downloadRawCsv`，不碰衣夾詳細頁共用的範圍。原始資料只來自實際衣夾，示範紀錄沒有曲線，顯示說明。
 - **字級一律用 rem**，不要寫死 px（Chart.js 的 canvas 字和 SVG 的 `font-size` 屬性例外）。
-- 頁面：`/` 總覽、`/start` 開始晾衣、`/devices` 設備狀況（含空氣盒子清單）、`/clips/:id` 衣夾詳細、`/garments` 衣物管理（新增、刪除）、`/garments/:id` 衣物詳細（樣式設定、這件的紀錄）、`/sessions` 全部晾衣紀錄、`/sessions/:id` 單筆紀錄（感測曲線、CSV、改衣物、刪除）、`/sessions/:id/time` 修改紀錄時間（在曲線上拖曳，圖表最長 2 天）、`/weather` 戶外天氣、`/devices/:id` 空氣盒子詳細、`/history` 空氣歷史、`/settings`。`/air` 和 `/login` 會轉址。
-- 前端沒有登入功能。後端的 `/api/v1/auth` 還在，但前端沒用到。
+- 頁面：`/` 總覽、`/start` 開始晾衣、`/devices` 設備狀況（含空氣盒子清單）、`/clips/:id` 衣夾詳細、`/garments` 衣物管理（新增、刪除）、`/garments/:id` 衣物詳細（樣式設定、這件的紀錄）、`/sessions` 全部晾衣紀錄、`/sessions/:id` 單筆紀錄（感測曲線、CSV、改衣物、刪除）、`/sessions/:id/time` 修改紀錄時間（在曲線上拖曳，圖表最長 2 天）、`/weather` 戶外天氣、`/devices/:id` 空氣盒子詳細、`/history` 空氣歷史、`/settings`。`/air` 轉址到 `/devices`，`/login` 是登入頁。
+- **登入**：除了 `/login` 以外的頁面都要登入。`router/index.ts` 的 `beforeEach` 先用 `composables/useAuth.ts` 的 `checkSession()`（`GET /api/v1/auth/me`）確認，沒登入就導到 `/login?redirect=…`（`views/LoginView.vue`，登入後回到原本的頁面）；導覽列有登出。帳號密碼用 `scripts/setup.sh admin` 設定，後端在 `routes/auth.route.ts`、`middleware/auth.ts`。
 
 ## 容易踩的坑
 

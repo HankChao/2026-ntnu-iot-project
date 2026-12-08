@@ -260,10 +260,10 @@ predictor 和 app **不直接呼叫對方**，沒有 HTTP 或 MQTT，兩邊只�
 
 | 誰 → 誰 | 方式 | 內容 |
 | --- | --- | --- |
-| ESP32 → app | MQTT（Mosquitto，主題 `clothes/<MAC>/raw`，QoS 1） | 每 10 秒一筆原始讀值，app 存進 `clothes_raw` |
+| ESP32 → app | MQTT（Mosquitto，主題 `clothes/<MAC>/raw`，QoS 1） | 約每分鐘一筆原始讀值（有人碰衣夾時每 10 秒），app 存進 `clothes_raw` |
 | predictor → PostgreSQL | psycopg 直接連線（`DATABASE_URL`），每 60 秒一輪 | **讀**：`drying_sessions`、`garments`、`clothes_raw`、衣夾校正（`clip_scales`、`clip_dividers`）、`app_settings`、`predictor_requests`；**寫**：`session_predictions`、`session_labels`、`predict_models`、`predictor_status`、`predictor_requests` 的結果欄位 |
 | app → PostgreSQL | Bun.sql | 建立所有資料表；讀最新預測，加到 API 回傳的 `live` 欄位；手動訓練時新增 `predictor_requests` |
-| 網頁 → app | HTTPS REST（`/api/v1/...`，登入 cookie） | 總覽每 30 秒 `GET /clothes/sessions/active`；設定頁每 30 秒（等待手動訓練時每 10 秒）`GET /clothes/prediction/status` |
+| app → 網頁 | 全站唯一的 WebSocket `/ws`（登入 cookie） | app 每 20 秒讀一次預測服務的表（`predictionWatch.ts`），有變化才送 `prediction_changed`；網頁收到才重新 `GET /clothes/sessions/active` 或 `GET /clothes/prediction/status`，**不輪詢**（見 [docs/REALTIME.md](docs/REALTIME.md)） |
 
 這樣設計的好處：predictor 停掉、當掉或還沒部署時，app 完全不受影響，只是讀到的預測變舊（超過 5 分鐘就退回起始估計）。設定和手動訓練也是寫進資料表，predictor 下一輪開頭讀到才生效，所以最多延遲約 1 分鐘。
 
@@ -279,7 +279,7 @@ sequenceDiagram
     participant P as predictor（Python）
     participant Web as 網頁
 
-    loop 每 10 秒
+    loop 約每分鐘（有人碰衣夾時每 10 秒）
         ESP->>MQ: publish clothes/{MAC}/raw
         MQ->>App: 訂閱收到
         App->>DB: INSERT clothes_raw
@@ -303,7 +303,14 @@ sequenceDiagram
         P->>DB: UPSERT predictor_status（心跳、模型、排程、錯誤）
     end
 
-    loop 每 30 秒
+    loop app 每 20 秒檢查預測表（predictionWatch）
+        App->>DB: 讀預測服務的表的簽章
+        opt 跟上次不一樣
+            App-)Web: /ws prediction_changed
+        end
+    end
+
+    opt 收到 prediction_changed（sessions）
         Web->>App: GET /api/v1/clothes/sessions/active
         App->>DB: 讀晾衣中的紀錄＋各自最新的預測
         alt 預測 5 分鐘內、開關開啟、不是示範資料
@@ -337,7 +344,7 @@ sequenceDiagram
     P->>DB: 下一輪讀到等待中的要求，填 started_at
     P->>P: 訓練一次（多筆要求共用這次結果）
     P->>DB: 填 done_at、result（模型版本、驗證誤差或錯誤）
-    loop 等待中每 10 秒
+    opt 收到 /ws prediction_changed（status）
         Web->>App: GET /api/v1/clothes/prediction/status
         App->>DB: 讀 predictor_status、predict_models、最近 5 筆 predictor_requests
         App-->>Web: 狀態、排程、最近錯誤、訓練結果
