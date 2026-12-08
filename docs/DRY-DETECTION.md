@@ -227,10 +227,32 @@ k 取 0.10：從頭監測時 k = 0.15、0.20 會提早很多（±1 h 內只剩 5
 
 網頁沒開就不會「響」：衣服乾了要等你下次打開網頁才看到。之後如果要手機推播，可以在同一張 `drying_notices` 表上加 Web Push（需要 HTTPS 和 service worker），判斷和儲存都不用改。
 
+## 實作位置：後端 app（已決定）
+
+判斷寫在 `app/`（Bun 後端），不放 predictor，也不放前端：
+
+- predictor 是選用的，網站不能依賴它（`docs/PREDICTION.md`）；它沒開時通知也不能停。
+- 前端只有網頁開著才會跑，關著就不會判斷、也存不了通知。
+- app 本來就收每一筆衣夾讀值、也負責建立和結束晾衣；判斷只要算中位數和斜率，不需要 Python 的套件。
+
+| 檔案 | 做什麼 |
+| --- | --- |
+| `app/src/services/clothes/dryDetection.ts` | **純函式**，不碰資料庫：每分鐘中位數、Theil–Sen 斜率、掛上／收下偵測、第 1 階段（A、B）、第 2 階段。門檻常數集中在這裡，和 `clothes_predict/scripts/dry_detection.py` 一一對應 |
+| `app/src/services/clothes/dryWatch.ts` | 訂閱事件匯流排的 `clothes_raw`（讀值存進資料庫之後才會送），**每支衣夾依序處理**：讀這場開始以來的讀值和校正、呼叫純函式、寫入結果（建立／結束晾衣、`stage1_at`／`stage2_at`、通知），再送 `drying_changed`。在 `index.ts` 啟動，和 `predictionWatch.ts` 一樣 |
+| `app/src/db/schema/drying.schema.ts`、`db/migrations/016_*.sql` | `garment_id`、`predicted_min` 可為 `NULL`；`stage1_at`、`stage2_at`；`drying_notices` 表 |
+| `app/src/db/repositories/notices.repo.ts`、`routes/notices.route.ts` | 通知的 SQL 和 API |
+| `app/tests/dryDetection.test.ts` | 用 `clothes_predict/data` 的真實晾衣資料當測試資料，確認 TypeScript 版算出的觸發時間和 Python 版（`dry_detection.py`）相同；和 predictor 的 `test_parity.py` 同一個做法。不需要資料庫 |
+
+- **不在記憶體保存狀態**：每筆讀值都從資料庫讀這場開始以來的讀值重算（晾衣最長 48 小時，約 2,900 筆），app 重開也不會漏判或重複通知（判斷前先看 `stage1_at`／`stage2_at` 是否已經有值）。predictor 也是每輪用整場資料重算。
+- **讀值是後端收到的時間**，和現有規則一樣；判斷用的「每分鐘」以收到時間分組。
+- 只處理實體衣夾、而且有重量校正（`clip_scales`）的讀值；沒有校正時不判斷（不能用預設值換算）。
+- 判斷失敗（例如資料庫暫時讀不到）只記錄錯誤、不寫任何結果，下一筆讀值進來再重試。
+- 改了門檻要兩邊一起改：`dryDetection.ts` 和 `dry_detection.py`，就像重量、電阻公式前後端各一份要一致。
+- `/ws` 的 `drying_changed` 多一種 `entity: 'notice'`（`lib/event-bus.ts` 的 `DryingChangedEvent` 型別要加），要更新 `docs/REALTIME.md`；新的 API、表要更新 `AGENTS.md`。
+
 ## 還沒決定
 
 1. **和 predictor 標註規則對齊**：標註規則要求最後 30 分鐘斜率 ≥ −2 g/h，第 1 階段用的是「已失水量 × 3%」。很重的衣服（失水 286 g → 8.6 g/h）可能通過第 1 階段、卻被標成 `no_plateau`。要和預測服務的負責人討論是否改成同一套。
-2. **實作位置**：建議放在 app（每收到一筆 `clothes/<id>/raw` 就判斷），不放 predictor —— 網站不能依賴預測服務（`docs/PREDICTION.md`），而這些判斷只要算斜率。
 
 ## 重跑驗證
 
