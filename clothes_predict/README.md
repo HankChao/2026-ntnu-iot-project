@@ -21,6 +21,7 @@ uv run python scripts/experiment_stage2.py     # 11. 實驗 B2–B6：EKF + 最�
 uv run python scripts/benchmark_cost.py        # 12. 實驗 C1：運算量 × 準確度 → out/csv/cost_accuracy.csv（約 1.5 分鐘）
 uv run python scripts/experiment_hybrid.py     # 13. 實驗 C2：EKF + ML 混合方法 → out/csv/hybrid_summary.csv
 uv run python scripts/plot_cost_accuracy.py    # 14. 實驗 C 的圖 → out/C_cost_accuracy.png（要先跑 12、13）
+uv run python scripts/dry_detection.py         # 15. 實驗 D：線上兩階段判斷乾了、沒有起始重量、自動開始／結束門檻 → out/csv/dry_*.csv
 ```
 
 輸出資料夾：
@@ -517,6 +518,10 @@ EKF 用 EKF-純重量，RF 用 RF-30/d6。
 - **touch 收平**在 p 0.92–1.00，可以當第二個「乾了」的確認。
 - 圖：`out/A_sensor_ranges.png`（每場每格的狀態＋跨場誤差）。除錯用的 `out/debug/sensor_vs_mc.png`（電阻、touch 對含水率）、`sensor_ranges.png`（每場的曲線）。
 
+
+## 實驗 D：線上判斷乾了（`dry_detection.py`）
+
+每分鐘只用過去的資料判斷「乾了」，分兩階段：重量走平（有起始重量用「速率 < 已失水量 3%/h」，沒有就用「速率 ≤ 最大速率 10%」）→ 再由電阻 ≥ 8.4 MΩ 或電容穩定確認夾子處乾透；另外驗證自動開始／結束的門檻。規則、結果和門檻依據見 `iot_server/docs/DRY-DETECTION.md`。
 
 ## 可以加強的方向（不用機器學習）
 

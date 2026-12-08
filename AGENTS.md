@@ -23,6 +23,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 | `db/init.sql`、`db/migrations/` | MAPS 的資料表；衣夾的表（`clothes_raw`、`clips`、`garments`、`drying_sessions`、`app_settings`…）由 `app/src/db/schema/` 的 `ensure*Schema()` 在啟動時自動建立 |
 | `web/` | 前端：Vue 3 + Vite + Chart.js，用 nginx 提供，`/api` 和 `/ws` 轉到 app |
 | `docs/REALTIME.md` | **通訊規則與 `/ws` 訊息格式**：初始載入／歷史／匯出／寫入走 REST，即時更新走全站唯一一條 `/ws`（`web/src/realtime/wsClient.ts`），不輪詢、不用 SSE |
+| `docs/DRY-DETECTION.md` | **自動判斷乾燥（兩階段）與自動開始／結束的設計提案**（還沒實作）：判斷規則、門檻依據、10 場資料的驗證結果（`clothes_predict/scripts/dry_detection.py`） |
 | `firmware/esp32-s3/` | ESP-IDF 6.1 韌體：定時發佈原始值（兩次之間深度睡眠），可遠端更新（OTA）。**只訂閱 `<topic>/ota`，沒有歸零或校正功能** |
 | `mosquitto/` | MQTT broker 設定；`conf.d/`、`certs/` 給選用的 8883 TLS（`scripts/setup.sh tls`） |
 | `scripts/setup.sh`、`setup.ps1` | 建立 `.env`、產生密碼、印出裝置設定、TLS、`check` 檢查被拒絕的裝置。說明在 `docs/MQTT.md` |
