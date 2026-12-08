@@ -1,5 +1,5 @@
 // clothes_raw: clip readings. The time is the server's arrival time, never the ESP32's.
-import { requireSql } from '../client';
+import { requireSql, type Sql } from '../client';
 import type { ClothesRaw } from '../../services/clothes/validation';
 
 export type RawRow = { id: string; timestamp: Date | string; hx711_raw: number | null; ads1115_raw: number | null; touch_raw: number | null };
@@ -74,4 +74,23 @@ export async function clothesRawPage(
       SELECT id::text, timestamp, hx711_raw, ads1115_raw, touch_raw FROM clothes_raw
       WHERE clip_id = ${clipId}::uuid AND timestamp >= ${start} AND timestamp <= ${end}
       ORDER BY timestamp, id LIMIT ${pageSize}`;
+}
+
+// One row per minute for the dryness detection (services/clothes/dryWatch.ts): the median of each
+// sensor's raw counts in that minute (percentile_cont(0.5): the mean of the two middle values when
+// there is an even number, like pandas), HX711 read failures (below failBelow) left out. Minutes are
+// on the server's arrival time.
+export async function minuteReadings(sql: Sql, clipId: string, from: Date, to: Date, failBelow: number) {
+  const rows = await sql`
+    SELECT date_trunc('minute', timestamp) AS minute,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY hx711_raw) FILTER (WHERE hx711_raw >= ${failBelow}) AS hx711_raw,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY ads1115_raw) AS ads1115_raw,
+      percentile_cont(0.5) WITHIN GROUP (ORDER BY touch_raw) AS touch_raw
+    FROM clothes_raw
+    WHERE clip_id = ${clipId}::uuid AND timestamp >= ${from} AND timestamp <= ${to}
+    GROUP BY 1 ORDER BY 1`;
+  const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+  return rows.map((r: any) => ({
+    time: new Date(r.minute).getTime(), hx711_raw: num(r.hx711_raw), ads1115_raw: num(r.ads1115_raw), touch_raw: num(r.touch_raw),
+  }));
 }

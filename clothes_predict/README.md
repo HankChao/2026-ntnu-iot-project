@@ -523,6 +523,8 @@ EKF 用 EKF-純重量，RF 用 RF-30/d6。
 
 每分鐘只用過去的資料判斷「乾了」，分兩階段：重量走平（有起始重量用「速率 < 已失水量 3%/h」，沒有就用「速率 ≤ 最大速率 10%」）→ 再由電阻 ≥ 8.4 MΩ 或電容穩定確認夾子處乾透；另外驗證自動開始／結束的門檻。規則、結果和門檻依據見 `iot_server/docs/DRY-DETECTION.md`。
 
+後端 `app/src/services/clothes/dryDetection.ts` 是同一套規則的 TypeScript 版。`dry_detection.py` 的 `detect()`、`rate_decay()` 和 `detect_sessions.py` 的 `step_events()` 是對照的基準：`--expected` 印出每場的觸發分鐘，`app/tests/dryDetection.test.ts` 要算出一樣的結果。改門檻時兩邊一起改，並更新測試裡的標準答案。
+
 ## 可以加強的方向（不用機器學習）
 
 1. **用溫濕度修正速率**：已實作成 EKF `--rate hist_vpd`。B6 在這批資料測不出效果，因為溫濕度範圍太窄，速率又能從重量很快學到。等換季或有戶外資料再重跑。

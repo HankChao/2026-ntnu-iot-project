@@ -38,7 +38,8 @@ import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import { useClothesMock } from '../composables/useClothesMock';
-import { TAIPEI_MS, monthDay, shortDuration } from '../utils/format';
+import { TAIPEI_MS, durationOrDash, monthDay, shortDuration } from '../utils/format';
+import { UNASSIGNED_GARMENT } from '../constants/garments';
 
 const mock = useClothesMock({ fullHistory: true });  // every record, not just the recent ones
 const router = useRouter();
@@ -47,20 +48,20 @@ const open = (id: string) => { void router.push(`/sessions/${id}`); };
 const predicting = computed(() => mock.demoEnabled.value);
 
 const hasDemo = computed(() => mock.state.records.some((r) => r.demo) || mock.state.sessions.some((s) => s.demo));
-const nameOf = (garmentId: string) => mock.garmentById(garmentId)?.name ?? '已刪除的衣物';
-const materialOf = (garmentId: string) => mock.garmentById(garmentId)?.material ?? '—';
+const nameOf = (garmentId: string | null) => (garmentId ? mock.garmentById(garmentId)?.name ?? '已刪除的衣物' : UNASSIGNED_GARMENT);
+const materialOf = (garmentId: string | null) => mock.garmentById(garmentId)?.material ?? '—';
 
 const rows = computed(() => {
   const active = mock.state.sessions.map((s) => ({
     id: s.id, demo: s.demo, at: s.startedAt, date: monthDay(s.startedAt), name: nameOf(s.garmentId), material: materialOf(s.garmentId),
-    actual: '晾衣中', actualTone: 'ac-tx', predicted: shortDuration(s.totalMin), error: '—', errorTone: 'muted',
+    actual: '晾衣中', actualTone: 'ac-tx', predicted: durationOrDash(s.totalMin), error: '—', errorTone: 'muted',
   }));
   const done = mock.state.records.map((r) => {
-    const err = r.actualMin == null ? null : Math.abs(r.actualMin - r.predictedMin);
+    const err = r.actualMin == null || r.predictedMin == null ? null : Math.abs(r.actualMin - r.predictedMin);
     return {
       id: r.id, demo: r.demo, at: r.startedAt, date: monthDay(r.startedAt), name: nameOf(r.garmentId), material: materialOf(r.garmentId),
       actual: r.actualMin == null ? '提早收起' : shortDuration(r.actualMin), actualTone: r.actualMin == null ? 'muted' : '',
-      predicted: shortDuration(r.predictedMin),
+      predicted: durationOrDash(r.predictedMin),
       error: err == null ? '不列入' : shortDuration(err),
       errorTone: err == null ? 'muted' : err >= 30 ? 'wa-tx strong' : '',
     };
@@ -69,7 +70,7 @@ const rows = computed(() => {
 });
 
 function exportCsv() {
-  const esc = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`;
+  const esc = (v: string | number | null) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const lines = [['開始時間（台北）', '衣物', '材質', '實際（分）', '預測（分）', '結果', '資料來源'].map(esc).join(',')];
   const all = [
     ...mock.state.sessions.map((s) => ({ at: s.startedAt, g: s.garmentId, actual: '', predicted: s.totalMin, result: '晾衣中', demo: s.demo })),

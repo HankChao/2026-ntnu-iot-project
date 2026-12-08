@@ -65,8 +65,8 @@
                     更多<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
                   </button>
                   <div class="more-menu" role="menu" @click="moreOpen = false">
-                    <button type="button" role="menuitem" @click="swapDialog?.showModal()">更換衣物</button>
-                    <router-link role="menuitem" :to="`/garments/${cur.garment.id}`">衣物資訊</router-link>
+                    <button type="button" role="menuitem" @click="swapDialog?.showModal()">{{ cur.unassigned ? '選擇衣物' : '更換衣物' }}</button>
+                    <router-link v-if="!cur.unassigned" role="menuitem" :to="`/garments/${cur.garment.id}`">衣物資訊</router-link>
                     <router-link role="menuitem" :to="`/clips/${cur.clip.id}`">衣夾狀況</router-link>
                     <button type="button" role="menuitem" @click="boxDialog?.showModal()">更換空氣盒子</button>
                   </div>
@@ -79,10 +79,11 @@
                 <router-link to="/weather" class="weather-detail">詳細</router-link>
               </div>
               <div role="status" aria-live="polite" class="alert-slot">
-                <div v-if="alerts.length" class="alert">
+                <component :is="alerts[0].notice ? 'button' : 'div'" v-if="alerts.length" :type="alerts[0].notice ? 'button' : undefined"
+                  class="alert" :class="{ 'alert--notice': alerts[0].notice }" @click="alerts[0].notice && openNotice(alerts[0].notice)">
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z" :stroke="palette.wa" stroke-width="2" stroke-linejoin="round" /><path d="M12 10v5M12 18h.01" :stroke="palette.wa" stroke-width="2" stroke-linecap="round" /></svg>
                   <span class="alert-text">{{ alerts[0].msg }}<strong class="wa-tx">{{ alerts[0].action }}</strong><span v-if="alerts.length > 1" class="more">（另有 {{ alerts.length - 1 }} 則提醒）</span></span>
-                </div>
+                </component>
                 <div v-else class="alert calm">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" /><path d="M8 12.5l2.6 2.6L16 9.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
                   <span>目前沒有需要注意的狀況</span>
@@ -130,6 +131,13 @@
               <svg width="28" height="28" viewBox="0 0 56 56" fill="none" aria-hidden="true"><circle cx="28" cy="28" r="11" :stroke="palette.wa" stroke-width="4" /><path d="M28 6v6M28 44v6M6 28h6M44 28h6M12.4 12.4l4.2 4.2M39.4 39.4l4.2 4.2M12.4 43.6l4.2-4.2M39.4 16.6l4.2-4.2" :stroke="palette.wa" stroke-width="4" stroke-linecap="round" /></svg>
               <span class="ellipsis">{{ weatherText }}</span>
               <router-link to="/weather" class="weather-detail">詳細</router-link>
+            </div>
+            <!-- Drying notices (e.g. a record that ended by itself) also show while nothing is drying. -->
+            <div v-if="noticeAlerts.length" role="status" aria-live="polite" class="alert-slot">
+              <button type="button" class="alert alert--notice" @click="openNotice(noticeAlerts[0].notice)">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z" :stroke="palette.wa" stroke-width="2" stroke-linejoin="round" /><path d="M12 10v5M12 18h.01" :stroke="palette.wa" stroke-width="2" stroke-linecap="round" /></svg>
+                <span class="alert-text">{{ noticeAlerts[0].msg }}<strong class="wa-tx">{{ noticeAlerts[0].action }}</strong><span v-if="noticeAlerts.length > 1" class="more">（另有 {{ noticeAlerts.length - 1 }} 則提醒）</span></span>
+              </button>
             </div>
           </div>
         </div>
@@ -200,11 +208,12 @@
     <dialog ref="swapDialog" class="ov-dialog ov-dialog--wide" aria-labelledby="ov-swap-title" @click="onBackdrop">
       <div v-if="cur" class="ov-dialog-body">
         <div class="ov-dialog-head">
-          <h2 id="ov-swap-title">更換衣物</h2>
+          <h2 id="ov-swap-title">{{ cur.unassigned ? '選擇衣物' : '更換衣物' }}</h2>
           <button type="button" class="ui-btn ui-btn--ghost" aria-label="關閉" @click="swapDialog?.close()">✕</button>
         </div>
         <p v-if="mock.actionError.value" class="ui-note ui-note--error" role="alert">{{ mock.actionError.value }}</p>
-        <p class="muted-2">這次晾的不是「{{ cur.garment.name }}」？選擇正確的衣物。開始時間和感測資料會保留，預測會依新衣物重新計算，兩件衣物的設定都不會被改動。</p>
+        <p v-if="cur.unassigned" class="muted-2">衣夾偵測到掛上濕衣服，自動開始了這次晾衣。選擇晾的是哪件衣物，就會加上預計乾燥時間；開始時間和感測資料都會保留。</p>
+        <p v-else class="muted-2">這次晾的不是「{{ cur.garment.name }}」？選擇正確的衣物。開始時間和感測資料會保留，預測會依新衣物重新計算，兩件衣物的設定都不會被改動。</p>
         <div class="library">
           <button v-for="g in swapChoices" :key="g.id" type="button" class="lib-item"
             :class="{ on: g.id === cur.garment.id }" :disabled="g.id !== cur.garment.id && busyGarmentIds.has(g.id)"
@@ -243,11 +252,13 @@ import GarmentFigure from '../components/clothes/GarmentFigure.vue';
 import DryingCurve from '../components/clothes/DryingCurve.vue';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import AirboxSelect from '../components/clothes/AirboxSelect.vue';
-import { BASE_MINUTES, SHAPES, type Material } from '../constants/garments';
+import { BASE_MINUTES, SHAPES, UNASSIGNED_GARMENT, type Material } from '../constants/garments';
 import { useTheme } from '../composables/useTheme';
 import { useClothesLive } from '../composables/useClothesData';
 import { dryAt, moistureAt, moistureCurve, useClothesMock } from '../composables/useClothesMock';
 import { liveView } from '../composables/usePrediction';
+import { noticeLink, noticeText, useNotices, type Notice } from '../composables/useNotices';
+import type { Garment } from '../composables/useDrying';
 import { useSettings } from '../composables/useSettings';
 import { useOutdoorWeather } from '../composables/useOutdoorWeather';
 import { DAY_MS, TAIPEI_MS, clock, dayLabel, formatAir, minutesText, shortDuration } from '../utils/format';
@@ -260,27 +271,36 @@ const { station: weatherStation, current: outdoor, loaded: weatherLoaded, error:
 const MIN = 60000;
 const { settings } = useSettings();
 
+// A session the clip started by itself has no garment yet: it is drawn as a plain shirt named 未指定衣物
+// (same layout), and 更換衣物 becomes 選擇衣物.
+const PLACEHOLDER: Garment = {
+  id: '', name: UNASSIGNED_GARMENT, style: 'tee', color: '#B8BCC2', material: '棉', demo: false, dryCount: 0, sessionCount: 0, busy: true,
+  dryWeightG: null, dryWeightSource: null, dryWeightAt: null, validRecords: 0,
+};
 const items = computed(() => mock.state.sessions.flatMap((session) => {
-  const garment = garmentById(session.garmentId);
+  const unassigned = session.garmentId === null;
+  const garment = unassigned ? PLACEHOLDER : garmentById(session.garmentId);
   const clip = clipById(session.clipId);
   if (!garment || !clip) return [];
   const t = mock.now.value;
   // Demo sessions: simulated moisture and the stored estimate. Real sessions: the live prediction
-  // (usePrediction.ts), or the starting estimate while the predictor has none.
-  let moist: number | null, dryTime: number, done: boolean, overdue: boolean;
+  // (usePrediction.ts), or the starting estimate while the predictor has none; the automatic dryness
+  // detection's stages (almost dry, dry through) win over both.
+  let moist: number | null, dryTime: number | null, done: boolean, overdue: boolean, almost = false;
   let estimated = false, collecting = false, source = 'baseline', sourceText = '';
   if (session.demo) {
     moist = moistureAt(session, t);
     dryTime = dryAt(session);
-    done = moist <= 5 || dryTime <= t;
+    done = moist <= 5 || (dryTime !== null && dryTime <= t);
     overdue = false;
   } else {
-    ({ moist, dryTime, done, overdue, estimated, collecting, source, sourceText } = liveView(session, t, settings.prediction_enabled));
+    ({ moist, dryTime, done, almost, overdue, estimated, collecting, source, sourceText } = liveView(session, t, settings.prediction_enabled));
   }
   return [{
-    session, garment, clip, moist, dryTime, estimated, collecting, source, sourceText,
-    dryText: done ? '已乾' : clock(dryTime),
-    remainText: done ? '已乾，可以收了' : overdue ? '已超過預計時間，請確認' : `約 ${minutesText((dryTime - t) / MIN)}`,
+    session, garment, clip, unassigned, moist, dryTime, estimated, collecting, source, sourceText,
+    dryText: done ? '已乾' : almost ? '差不多乾了' : dryTime === null ? '—' : clock(dryTime),
+    remainText: done ? '已乾，可以收了' : almost ? '差不多乾了，夾子附近可能還有點濕' : dryTime === null ? '選擇衣物後才有預計時間'
+      : overdue ? '已超過預計時間，請確認' : `約 ${minutesText((dryTime - t) / MIN)}`,
     elapsedText: minutesText((t - session.startedAt) / MIN),
   }];
 }));
@@ -351,6 +371,7 @@ async function finish(how: 'dry' | 'early' | 'cancel') {
 const curveNote = computed(() => {
   const c = cur.value;
   if (!c) return '';
+  if (c.unassigned && c.source === 'baseline') return '衣夾偵測到掛上濕衣服，自動開始了這次晾衣。還沒選擇衣物，所以沒有預計乾燥時間；乾了的時候仍會自動判斷並提醒。';
   if (c.source === 'baseline') return c.collecting
     ? '剛開始晾，預測服務收集約 10 分鐘的重量資料後，預計乾燥時間和剩餘水分會改成依感測資料即時更新。'
     : settings.prediction_enabled
@@ -364,10 +385,17 @@ const realNote = computed(() => settings.prediction_enabled
   ? '預計乾燥時間與剩餘水分由預測服務依重量即時更新，預測服務沒有資料時用這件衣物過去的乾燥時間估算。'
   : '即時預測已關閉，預計乾燥時間依這件衣物過去的乾燥時間估算（第一次晾用材質預設值）。');
 
+// Drying notices (useNotices.ts) come first; a click opens what they are about and marks them read.
+const { notices, markRead } = useNotices();
+const noticeAlerts = computed(() => notices.value.map((n) => ({ ...noticeText(n), notice: n })));
+function openNotice(n: Notice) {
+  void markRead(n.id);
+  void router.push(noticeLink(n));
+}
 const alerts = computed(() => {
   const c = cur.value;
   if (!c) return [];
-  const out: { msg: string; action: string }[] = [];
+  const out: { msg: string; action: string; notice?: Notice }[] = [...noticeAlerts.value];
   // The weather is demo data, so it only warns about demo sessions.
   const w = c.session.demo ? demoWeather.value : null;
   if (w && c.dryTime && c.dryTime > w.rainAt && w.rainAt - mock.now.value < DAY_MS / 2)
@@ -416,7 +444,7 @@ const lastRecord = computed(() => {
   if (!done) return null;
   const g = garmentById(done.garmentId);
   const end = done.startedAt + done.actualMin! * MIN;
-  return { name: g?.name ?? '已刪除的衣物', demo: done.demo, duration: shortDuration(done.actualMin!),
+  return { name: done.garmentId === null ? UNASSIGNED_GARMENT : g?.name ?? '已刪除的衣物', demo: done.demo, duration: shortDuration(done.actualMin!),
     when: `${dayLabel(done.startedAt)} ${clock(done.startedAt)} 晾出，${clock(end)} 收衣` };
 });
 const availableClips = computed(() => mock.devices.value.filter((d) => !mock.activeClipIds.value.has(d.id) && mock.clipStatus(d).online).length);
@@ -502,6 +530,8 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .alert svg { flex: 0 0 auto; }
 .alert-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .alert.calm { background: transparent; border: 1px dashed var(--bd2); color: var(--mu); }
+.alert--notice { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.alert--notice:hover { border-color: var(--wa); }
 .more { color: var(--tx2); }
 
 .card-panel { display: flex; flex-direction: column; gap: 20px; padding: 28px; border-radius: 20px; border: 1px solid var(--bd); background: var(--bg); }

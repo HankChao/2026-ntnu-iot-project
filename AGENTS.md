@@ -9,10 +9,10 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 | 目錄 | 內容 |
 | --- | --- |
 | `app/` | 後端：Bun + Hono + `Bun.sql`（PostgreSQL）+ mqtt.js。入口 `app/src/index.ts`（啟動服務），Hono app 在 `app.ts`。分層：routes → services → repositories，詳見下方「後端分層」 |
-| `app/src/routes/` | 薄路由層，`index.ts` 統一掛在 `/api/v1`：`clothes.route.ts`（latest／history／export／airboxes）、`clips.route.ts`、`garments.route.ts`、`sessions.route.ts`（含 `/clothes/demo/reset`）、`prediction.route.ts`（預測服務狀態、重新訓練）、`firmware.route.ts`、`devices.route.ts`（空氣盒子、指令、讀值、backfill）、`weather.route.ts`、`settings.route.ts`、`auth.route.ts` |
+| `app/src/routes/` | 薄路由層，`index.ts` 統一掛在 `/api/v1`：`clothes.route.ts`（latest／history／export／airboxes）、`clips.route.ts`、`garments.route.ts`、`sessions.route.ts`（含 `/clothes/demo/reset`）、`prediction.route.ts`（預測服務狀態、重新訓練）、`notices.route.ts`（自動判斷乾燥的通知）、`firmware.route.ts`、`devices.route.ts`（空氣盒子、指令、讀值、backfill）、`weather.route.ts`、`settings.route.ts`、`auth.route.ts` |
 | `app/src/middleware/` | `error.ts`（全域 `app.onError`：`HttpError` → 400／404／409，其他 → 503，訊息由 `unavailable('…')` 指定）、`auth.ts`（session、Basic Auth、OTA token 白名單、`/ws`） |
 | `app/src/lib/` | `errors.ts`（`HttpError`、`DbUnavailableError`、`mapConstraint`）、`validation.ts`（`isUuid`、`jsonBody`、`parseTimeRange`、`includeDemo`）、`event-bus.ts` |
-| `app/src/db/` | `client.ts`（連線、`requireSql(part)`：沒連線或表還沒建好就丟 `DbUnavailableError`）；`schema/`（所有 `ensure*Schema()`，`ensureAllSchemas()` 依相依順序執行）；`repositories/`（純 SQL，不碰 HTTP：`devices`、`sensors`、`clothes-raw`、`clips`（含 `clipIdForDevice`、分壓電阻、重量校正）、`garments`、`sessions`、`firmware`、`weather`、`settings`、`prediction`（預測服務的表、衣物乾重）） |
+| `app/src/db/` | `client.ts`（連線、`requireSql(part)`：沒連線或表還沒建好就丟 `DbUnavailableError`）；`schema/`（所有 `ensure*Schema()`，`ensureAllSchemas()` 依相依順序執行）；`repositories/`（純 SQL，不碰 HTTP：`devices`、`sensors`、`clothes-raw`、`clips`（含 `clipIdForDevice`、分壓電阻、重量校正）、`garments`、`sessions`、`firmware`、`weather`、`settings`、`prediction`（預測服務的表、衣物乾重）、`notices`（`drying_notices`）） |
 | `app/src/services/clothes/` | 衣夾：`validation.ts`（MQTT 內容檢查）、`topics.ts`（topic 與裝置 id）、`ingest.service.ts`、`raw.service.ts`（空氣盒子對應、CSV）、`drying.service.ts`／`drying.validation.ts`（衣夾設定、衣物庫、晾衣）、`prediction.ts`（起始估計）、`livePrediction.ts`（即時預測的 `live`、狀態、重新訓練）、`dryWeight.ts`（衣物乾重）、`weight.ts`／`resistance.ts`（重量公克、布料電阻換算）、`demo.service.ts`（示範資料內容、`make seed`、重設）、`firmware.service.ts` |
 | `predictor/` | 選用的乾燥預測服務（Python 3.13 + uv）：每 60 秒標註、訓練、預測，寫回 PostgreSQL。compose `profiles: [predict]`。演算法 import `clothes_predict/src/clothes_predict`。說明在 `docs/PREDICTION.md` |
 | `clothes_predict/` | 預測實驗（scripts、out）與演算法核心（`src/clothes_predict`：EKF、特徵、標註規則、換算），`predictor/` 用 uv path 依賴共用同一份 |
@@ -23,7 +23,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 | `db/init.sql`、`db/migrations/` | MAPS 的資料表；衣夾的表（`clothes_raw`、`clips`、`garments`、`drying_sessions`、`app_settings`…）由 `app/src/db/schema/` 的 `ensure*Schema()` 在啟動時自動建立 |
 | `web/` | 前端：Vue 3 + Vite + Chart.js，用 nginx 提供，`/api` 和 `/ws` 轉到 app |
 | `docs/REALTIME.md` | **通訊規則與 `/ws` 訊息格式**：初始載入／歷史／匯出／寫入走 REST，即時更新走全站唯一一條 `/ws`（`web/src/realtime/wsClient.ts`），不輪詢、不用 SSE |
-| `docs/DRY-DETECTION.md` | **自動判斷乾燥（兩階段）與自動開始／結束的設計提案**（還沒實作）：判斷規則、門檻依據、10 場資料的驗證結果（`clothes_predict/scripts/dry_detection.py`） |
+| `docs/DRY-DETECTION.md` | **自動判斷乾燥（兩階段）與自動開始／結束**：判斷規則、門檻依據、10 場資料的驗證結果（`clothes_predict/scripts/dry_detection.py`）；實作在 `app/src/services/clothes/dryDetection.ts`（純函式）、`dryWatch.ts` |
 | `firmware/esp32-s3/` | ESP-IDF 6.1 韌體：定時發佈原始值（兩次之間深度睡眠），可遠端更新（OTA）。**只訂閱 `<topic>/ota`，沒有歸零或校正功能** |
 | `mosquitto/` | MQTT broker 設定；`conf.d/`、`certs/` 給選用的 8883 TLS（`scripts/setup.sh tls`） |
 | `scripts/setup.sh`、`setup.ps1` | 建立 `.env`、產生密碼、印出裝置設定、TLS、`check` 檢查被拒絕的裝置。說明在 `docs/MQTT.md` |
@@ -54,12 +54,17 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
 - 重量換算（`weight.ts`，表 `clip_scales`）：衣夾只送 HX711 原始計數，換成公克用「空勾讀值」`tare_count`（什麼都沒掛時的讀值）和「每克讀值」`counts_per_gram`：`重量 g = (hx711_raw − tare_count) / counts_per_gram`（可以是負的係數，不能是 0）。跟電阻一樣每筆有 `since`。`/clips` 回 `scales`；`POST /clips/:id/scales`（`tare_count`、`counts_per_gram`、`since`，只限實體衣夾）、`DELETE /clips/:id/scales/:scaleId`。CSV 多一欄 `hx711_g`（一位小數，沒設定時留空）。前端公式在 `web/src/utils/weight.ts`，兩邊要一致；示範衣夾用 `demoScales()`（每克 393.2）。
 - **兩個公式的說明、推導和衣夾-01 的校正數值（2026-11-25：空勾 105836、每克 393.2）在 `docs/SENSOR-FORMULAS.md`**，改公式時一起更新。
 - 衣物庫：`GET/POST /garments`（可帶 `is_demo`；列表有 `dry_count`、`session_count`、`busy`）、`PATCH /garments/:id`、`DELETE /garments/:id`（只要還有任何晾衣，含晾衣中，就回 409，要先刪除紀錄或移到其他衣物）。
-- 晾衣：`GET /sessions/active`、`POST /sessions`（`garment_id` 或新的 `garment` 擇一）、`PATCH /sessions/:id/garment`、`POST /sessions/:id/end`（`dry`／`early`／`cancel`，cancel 會刪掉）、`GET /sessions?start&end&limit`（已結束的紀錄和 `total`）。
+- 晾衣：`GET /sessions/active`、`POST /sessions`（手動開始，`garment_id` 或新的 `garment` 擇一）、`PATCH /sessions/:id/garment`、`POST /sessions/:id/end`（`dry`／`early`／`cancel`，cancel 會刪掉）、`GET /sessions?start&end&limit`（已結束的紀錄和 `total`）。
 - 單筆紀錄：`GET /sessions/:id`（晾衣中或已結束）、`PATCH /sessions/:id`（只限已結束：`garment_id`、`started_at`、`ended_at`；衣物要同為真/示範，時間要開始早於結束、不晚於現在、最長 48 小時，`dry` 紀錄重算 `actual_min`，`predicted_min` 保留當時的值）、`DELETE /sessions/:id`（只限已結束；晾衣中用 end `cancel`）。
+- **自動判斷乾燥**（`dryDetection.ts` 純函式、`dryWatch.ts` 執行，規則見 `docs/DRY-DETECTION.md`）：每筆實體衣夾讀值存好後（事件匯流排 `clothes_raw`）檢查那支衣夾，不在記憶體存狀態。
+  - 沒在晾：確認掛上濕衣服（掛上後 40 分鐘）就建立晾衣，開始時間回推到掛上那一分鐘，`garment_id`、`predicted_min` 是 `NULL`（**未指定衣物**，只有實體衣夾的晾衣可以）；`clips.auto_last_event_at` 記下處理過的掛上，刪掉的晾衣不會再被建回來。選衣物走原本的 `PATCH /sessions/:id/garment`（會補上起始估計）。
+  - 晾衣中：第 1／2 階段第一次成立時寫 `drying_sessions.stage1_at`／`stage2_at`；收下或換掛下一件濕衣服時自動結束（過了第 1 階段是 `dry`，否則 `early`）。
+  - 通知存在 `drying_notices`（`auto_start`、`stage1`、`stage2`、`auto_end`，每場每種一則）：`GET /notices?unread=1`（新的在前，最多 50）、`POST /notices/:id/read`、`POST /notices/read-all`。總覽的提醒列把未讀通知排在最前面。
+  - 只判斷有重量校正（`clip_scales`）的實體衣夾。改門檻要 `dryDetection.ts` 和 `clothes_predict/scripts/dry_detection.py` 一起改，`app/tests/dryDetection.test.ts` 用 `clothes_predict/data` 的 10 場資料比對兩邊的觸發時間。表由 `ensureDetectionSchema()` 建立（migration 016）。
 - 起始估計（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。開始晾衣時存成 `predicted_min`，也是即時預測的後備。
 - 即時預測（`livePrediction.ts`，詳見 `docs/PREDICTION.md`）：
   - Python 預測服務（`predictor/`）寫 `session_predictions`、`session_labels`、`predict_models`、`predictor_status`，以及 `predictor_requests` 的 `started_at`/`done_at`/`result`；**表由 app 的 `ensurePredictionSchema()`（`db/schema/prediction.schema.ts`）建立**（migration 014），predictor 不建表、只寫這些、不碰示範資料。
-  - 晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`。最新預測超過 5 分鐘、`prediction_enabled` 關閉或示範紀錄時 `source = 'baseline'`、`eta_at` = 起始估計。網站**不能依賴**預測服務。
+  - 晾衣中的紀錄多 `live: {source, scenario, eta_at, progress, updated_at}`。最新預測超過 5 分鐘、`prediction_enabled` 關閉或示範紀錄時 `source = 'baseline'`、`eta_at` = 起始估計（未指定衣物時是 `null`）。網站**不能依賴**預測服務。predictor 不預測、不拿來訓練未指定衣物的晾衣。
   - `GET /sessions/:id/prediction`（預測歷史與 EKF 曲線）、`GET /prediction/status`、`POST /prediction/retrain`（排手動重新訓練，等待中的沿用）、`POST/DELETE /garments/:id/dry-weight`（`source: clip` 讀衣夾目前重量，或 `manual` 克數 + `clip_weight_g`）。衣物列表多 `dry_weight_g`、`dry_weight_source`、`dry_weight_at`、`valid_records`。
   - 改紀錄時間會刪掉它的 `session_labels`，讓 predictor 重標。
   - 方法在 `predictor/predictor.yaml` 的 `chain`（依序嘗試）與 `shadow`（只存不顯示）切換；新增方法在 `predictor/src/predictor/methods/` 實作並註冊，網站不用改。

@@ -32,6 +32,9 @@ export function formatDuration(hours: number) {
 export const minutesText = (minutes: number) => formatDuration(minutes / 60);
 
 // Compact form used in tables: "4 時 40 分"
+// '—' when there is no value (e.g. no starting estimate without a garment).
+export const durationOrDash = (minutes: number | null) => (minutes == null ? '—' : shortDuration(minutes));
+
 export function shortDuration(minutes: number) {
   const min = Math.max(0, Math.round(minutes)), h = Math.floor(min / 60), m = min % 60;
   return h ? `${h} 時 ${String(m).padStart(2, '0')} 分` : `${m} 分`;

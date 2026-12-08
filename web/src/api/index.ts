@@ -7,3 +7,4 @@ export { firmwareApi } from './firmware.api';
 export { weatherApi } from './weather.api';
 export { settingsApi } from './settings.api';
 export { predictionApi } from './prediction.api';
+export { noticesApi } from './notices.api';

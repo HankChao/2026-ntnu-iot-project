@@ -131,6 +131,7 @@ import { gramText, type Scale } from '../utils/weight';
 import { demoDividers, demoScales } from '../utils/demoSensor';
 import { useDevices } from '../composables/useDevices';
 import { agoText, clock, dayLabel, formatAir, formatRaw, minutesText } from '../utils/format';
+import { UNASSIGNED_GARMENT } from '../constants/garments';
 
 const { connectionText } = useClothesLive();
 const mock = useClothesMock();
@@ -145,7 +146,7 @@ function removeClip(device: { id: string; name: string }) {
 const clips = computed(() => mock.devices.value.map((device) => {
   const session = mock.state.sessions.find((s) => s.clipId === device.id);
   const status = mock.clipStatus(device);
-  return { device, status, session: session ? mock.garmentById(session.garmentId)?.name ?? '' : '',
+  return { device, status, session: session ? (session.garmentId ? mock.garmentById(session.garmentId)?.name ?? '' : UNASSIGNED_GARMENT) : '',
     version: firmware.versionOf(device.id) ?? device.fw ?? '未回報', job: firmware.jobOf(device.id, status.online) };
 }));
 // A real clip that is not sending: never seen, or how long ago it stopped. Server-wide trouble comes first.

@@ -71,8 +71,9 @@
 | --- | --- |
 | `clip` | 改衣夾設定、刪示範衣夾、新增／刪除分壓電阻或重量校正、新的裝置第一次回報（新增或接手衣夾，`action: create`） |
 | `garment` | 新增、修改、刪除衣物，設定或清除乾重 |
-| `session` | 開始晾衣（`create`）、更換衣物、結束、修改紀錄（`update`）、取消或刪除紀錄（`delete`） |
+| `session` | 開始晾衣（`create`）、更換衣物、結束、修改紀錄（`update`）、取消或刪除紀錄（`delete`）；自動判斷乾燥（`dryWatch.ts`）自動開始（`create`）、記下第 1／2 階段或自動結束（`update`）也會送 |
 | `demo` | 重設示範資料（`id` 是 `null`） |
+| `notice` | 自動判斷乾燥產生新通知（`create`，`id` 是 `null`）、通知標成已讀（`update`）。收到後重新 `GET /api/v1/clothes/notices?unread=1`（`composables/useNotices.ts`） |
 
 給其他分頁同步用，不帶資料：收到後重新載入自己顯示的清單。
 
@@ -103,6 +104,6 @@
 ## 後端
 
 - 事件在 `app/src/lib/event-bus.ts`（`EventMap` 有型別）。
-- 送出的地方：`services/clothes/ingest.service.ts`（`clothes_raw`、新衣夾的 `drying_changed`）、`services/clothes/firmware.service.ts`（`firmware_update`）、`services/clothes/events.ts` 的 `announceDryingChange()`（晾衣、衣物、乾重、衣夾、示範資料的 service 在寫入成功後呼叫）、`services/clothes/predictionWatch.ts`（`prediction_changed`）、`services/mqtt/subscriber.ts`（空氣盒子）。
+- 送出的地方：`services/clothes/ingest.service.ts`（`clothes_raw`、新衣夾的 `drying_changed`）、`services/clothes/firmware.service.ts`（`firmware_update`）、`services/clothes/events.ts` 的 `announceDryingChange()`（晾衣、衣物、乾重、衣夾、示範資料的 service 在寫入成功後呼叫）、`services/clothes/predictionWatch.ts`（`prediction_changed`）、`services/clothes/dryWatch.ts`、`notices.service.ts`（自動判斷乾燥的 `session`、`notice`）、`services/mqtt/subscriber.ts`（空氣盒子）。
 - `app/src/ws/broadcaster.ts` 把事件轉成上面的訊息送給所有連線。已經關閉或送出失敗的連線會被移除，不影響其他連線。
 - 新增事件：在 `EventMap` 加型別 → service 寫入成功後 `emit` → broadcaster 加一行 → 這份文件和 `wsClient.ts` 的 `MessageMap` 加上格式。

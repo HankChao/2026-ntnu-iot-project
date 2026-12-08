@@ -2,13 +2,13 @@
 // work). The MAPS tables (devices, sensor_data, device_configs) come from db/init.sql. A copy of each
 // change also goes to db/migrations/.
 import { ensureClothesSchema } from './clothes.schema';
-import { ensureCalibrationSchema, ensureDryingSchema } from './drying.schema';
+import { ensureCalibrationSchema, ensureDetectionSchema, ensureDryingSchema } from './drying.schema';
 import { ensureFirmwareSchema } from './firmware.schema';
 import { ensurePredictionSchema } from './prediction.schema';
 import { ensureSettingsSchema } from './settings.schema';
 import { ensureWeatherSchema } from './weather.schema';
 
-export { ensureClothesSchema, ensureCalibrationSchema, ensureDryingSchema, ensureFirmwareSchema, ensurePredictionSchema, ensureSettingsSchema, ensureWeatherSchema };
+export { ensureClothesSchema, ensureCalibrationSchema, ensureDetectionSchema, ensureDryingSchema, ensureFirmwareSchema, ensurePredictionSchema, ensureSettingsSchema, ensureWeatherSchema };
 
 // In dependency order: clothes_raw must exist before the subscriber starts and before clips adds
 // clothes_raw.clip_id; firmware and calibrations refer to clips; the predictor's tables refer to
@@ -18,6 +18,8 @@ export async function ensureAllSchemas(): Promise<void> {
   await ensureDryingSchema();
   await ensureFirmwareSchema();
   await ensureCalibrationSchema();
+  // Sessions without a garment, the two dry stages and the notices (automatic dryness detection).
+  await ensureDetectionSchema();
   await ensureSettingsSchema();
   // Tables the predictor service writes (live predictions, labels, models) and the dry-weight columns.
   await ensurePredictionSchema();

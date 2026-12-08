@@ -6,7 +6,8 @@
 
   <div v-else class="page">
     <div class="head">
-      <router-link :to="`/garments/${detail.garmentId}`" class="back">← {{ detail.garment.name }}</router-link>
+      <router-link v-if="detail.garment" :to="`/garments/${detail.garmentId}`" class="back">← {{ detail.garment.name }}</router-link>
+      <router-link v-else to="/sessions" class="back">← 全部晾衣紀錄</router-link>
       <div class="page-head">
         <div class="title">
           <h1>晾衣紀錄</h1>
@@ -29,8 +30,10 @@
       <div class="ui-stat"><span class="ui-stat__label">實際</span><span class="ui-stat__value sm">{{ detail.actualMin == null ? (ended ? '提早收起' : `已 ${shortDuration(elapsedMin)}`) : shortDuration(detail.actualMin) }}</span></div>
       <!-- Drying with a live prediction: its time, with the starting estimate below. Otherwise the starting estimate
            (and, once ended, how far it and the last live prediction were from the actual time). -->
-      <div v-if="lastLive && !ended" class="ui-stat"><span class="ui-stat__label">預計乾燥（即時）</span><span class="ui-stat__value sm">{{ when(lastLive.etaAt) }}<small> 起始估計 {{ shortDuration(detail.predictedMin) }}</small></span></div>
-      <div v-else class="ui-stat"><span class="ui-stat__label">{{ detail.demo ? '預測' : '起始估計' }}</span><span class="ui-stat__value sm">{{ shortDuration(detail.predictedMin) }}<small v-if="errorMin != null"> 誤差 {{ shortDuration(errorMin) }}</small><small v-if="liveErrorMin != null"> · 即時預測誤差 {{ shortDuration(Math.round(liveErrorMin)) }}</small></span></div>
+      <div v-if="lastLive && !ended" class="ui-stat"><span class="ui-stat__label">預計乾燥（即時）</span><span class="ui-stat__value sm">{{ when(lastLive.etaAt) }}<small> 起始估計 {{ durationOrDash(detail.predictedMin) }}</small></span></div>
+      <div v-else class="ui-stat"><span class="ui-stat__label">{{ detail.demo ? '預測' : '起始估計' }}</span><span class="ui-stat__value sm">{{ durationOrDash(detail.predictedMin) }}<small v-if="errorMin != null"> 誤差 {{ shortDuration(errorMin) }}</small><small v-if="liveErrorMin != null"> · 即時預測誤差 {{ shortDuration(Math.round(liveErrorMin)) }}</small></span></div>
+      <!-- Automatic dryness detection (real clips): stage 1 "almost dry", stage 2 "dry through". -->
+      <div v-if="!detail.demo" class="ui-stat"><span class="ui-stat__label">自動判斷</span><span class="ui-stat__value sm">{{ stageText }}<small v-if="detail.stage1At && detail.stage2At"> 差不多乾了 {{ when(detail.stage1At) }}</small></span></div>
     </section>
 
     <div class="layout">
@@ -66,13 +69,15 @@
       <aside class="side-col">
         <section class="panel panel--sm">
           <h2>衣物</h2>
-          <router-link :to="`/garments/${detail.garmentId}`" class="garment-link">
+          <p v-if="!detail.garment" class="ui-note ui-note--info">{{ UNASSIGNED_GARMENT }}：衣夾偵測到掛上濕衣服，自動開始了這次晾衣。選擇衣物後{{ ended ? '紀錄會算進那件衣物' : '會加上起始估計' }}。</p>
+          <router-link v-else :to="`/garments/${detail.garmentId}`" class="garment-link">
             <i :style="{ background: detail.garment.color }"></i>
             <span><b>{{ detail.garment.name }}</b><small class="muted">{{ detail.garment.material }} · {{ SHAPES[detail.garment.style].label }}</small></span>
           </router-link>
           <div class="ui-field">
-            <label for="sd-garment">改成其他衣物</label>
-            <select id="sd-garment" :key="selectKey" class="ui-select" :value="detail.garmentId" :disabled="moving" @change="move(($event.target as HTMLSelectElement).value)">
+            <label for="sd-garment">{{ detail.garment ? '改成其他衣物' : '選擇衣物' }}</label>
+            <select id="sd-garment" ref="garmentSelect" :key="selectKey" class="ui-select" :value="detail.garmentId ?? ''" :disabled="moving" @change="move(($event.target as HTMLSelectElement).value)">
+              <option v-if="!detail.garment" value="" disabled>請選擇衣物</option>
               <option v-for="g in garmentChoices" :key="g.id" :value="g.id" :disabled="g.disabled">{{ g.label }}</option>
             </select>
           </div>
@@ -94,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import RawCharts from '../components/clothes/RawCharts.vue';
@@ -102,11 +107,11 @@ import PredictionCharts from '../components/clothes/PredictionCharts.vue';
 import { fetchSessionPrediction, type SessionPrediction } from '../composables/usePrediction';
 import WeatherChart from '../components/weather/WeatherChart.vue';
 import { demoDividers, demoHistory, demoScales } from '../utils/demoSensor';
-import { SHAPES } from '../constants/garments';
+import { SHAPES, UNASSIGNED_GARMENT } from '../constants/garments';
 import { HISTORY_MAX_MS, downloadRawCsv, fetchRawHistory, type RawHistory } from '../composables/useClothesData';
 import { useClothesMock, type SessionDetail } from '../composables/useClothesMock';
 import { dryingApi } from '../composables/useDrying';
-import { clock, formatTime, monthDay, shortDuration } from '../utils/format';
+import { clock, durationOrDash, formatTime, monthDay, shortDuration } from '../utils/format';
 import { onReconnect, subscribe } from '../realtime/wsClient';
 
 const MIN = 60000;
@@ -133,7 +138,14 @@ async function loadDetail() {
 }
 
 const elapsedMin = computed(() => detail.value ? Math.max(0, Math.round((mock.now.value - detail.value.startedAt) / MIN)) : 0);
-const errorMin = computed(() => detail.value?.actualMin == null ? null : Math.abs(detail.value.actualMin - detail.value.predictedMin));
+const errorMin = computed(() => detail.value?.actualMin == null || detail.value.predictedMin == null ? null : Math.abs(detail.value.actualMin - detail.value.predictedMin));
+const stageText = computed(() => {
+  const d = detail.value;
+  if (!d) return '';
+  if (d.stage2At) return `乾透了 ${when(d.stage2At)}`;
+  if (d.stage1At) return `差不多乾了 ${when(d.stage1At)}`;
+  return ended.value ? '沒有判斷到乾' : '還沒乾';
+});
 const resultText = computed(() => !detail.value ? '' : !ended.value ? '晾衣中' : detail.value.outcome === 'dry' ? '已乾' : '提早收起');
 const resultTone = computed(() => !ended.value ? 'ac-tx' : detail.value?.outcome === 'dry' ? '' : 'muted');
 
@@ -185,7 +197,13 @@ const lastLive = computed(() => {
 const actualDryAt = computed(() => detail.value?.actualMin == null ? null : detail.value.startedAt + detail.value.actualMin * MIN);
 const liveErrorMin = computed(() => lastLive.value && actualDryAt.value ? Math.abs(lastLive.value.etaAt - actualDryAt.value) / MIN : null);
 
-const loadAll = async () => { await loadDetail(); await Promise.all([loadHistory(), loadPrediction()]); };
+// ?pick=1 (from the overview's "請選擇衣物" notice): put the focus on the garment select.
+const garmentSelect = ref<HTMLSelectElement | null>(null);
+const loadAll = async () => {
+  await loadDetail();
+  if (route.query.pick && detail.value && !detail.value.garment) void nextTick(() => garmentSelect.value?.focus());
+  await Promise.all([loadHistory(), loadPrediction()]);
+};
 watch(id, loadAll, { immediate: true });
 // A drying session keeps growing. Nothing is polled (docs/REALTIME.md): a new reading of this clip
 // extends the curves, a new prediction reloads the record and its prediction, a change to this record
@@ -255,8 +273,8 @@ async function move(garmentId: string) {
 async function remove() {
   const d = detail.value;
   if (!d || !ended.value) return;
-  if (!window.confirm(`確定要刪除這筆「${d.garment.name}」的晾衣紀錄嗎？刪除後無法復原，這件衣物的預測也會重新計算。`)) return;
-  if (await mock.deleteRecord(d.id)) void router.push(`/garments/${d.garmentId}`);
+  if (!window.confirm(`確定要刪除這筆「${d.garment?.name ?? UNASSIGNED_GARMENT}」的晾衣紀錄嗎？刪除後無法復原，這件衣物的預測也會重新計算。`)) return;
+  if (await mock.deleteRecord(d.id)) void router.push(d.garmentId ? `/garments/${d.garmentId}` : '/sessions');
 }
 </script>
 

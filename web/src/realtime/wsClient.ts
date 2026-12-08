@@ -26,7 +26,7 @@ export type OnlineMessage = { type: 'online'; device_id: string; online: boolean
 export type CommandAckMessage = { type: 'command_ack'; device_id: string; action: string; success: boolean; timestamp: string };
 export type FirmwareUpdateMessage = { type: 'firmware_update'; reason: 'report' | 'rollout' | 'cancel' | 'upload'; clip_id: string | null; timestamp: string };
 export type DryingChangedMessage = {
-  type: 'drying_changed'; entity: 'clip' | 'garment' | 'session' | 'demo'; action: 'create' | 'update' | 'delete';
+  type: 'drying_changed'; entity: 'clip' | 'garment' | 'session' | 'demo' | 'notice'; action: 'create' | 'update' | 'delete';
   id: string | null; timestamp: string;
 };
 // The predictor service wrote something (docs/REALTIME.md): sessions = reload active sessions, status = reload its status.

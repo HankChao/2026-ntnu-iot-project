@@ -12,6 +12,7 @@ import { mqttPublisher } from './services/mqtt/publisher';
 import { mqttSubscriber } from './services/mqtt/subscriber';
 import { startWeatherPoller } from './services/weather/poller';
 import { startPredictionWatch } from './services/clothes/predictionWatch';
+import { startDryWatch } from './services/clothes/dryWatch';
 import { initWebSocketBroadcaster, websocket } from './ws/broadcaster';
 
 const app = createApp();
@@ -44,6 +45,8 @@ async function bootstrap() {
 
   // The predictor writes to the database by itself; tell open pages when what they show changed.
   startPredictionWatch();
+  // Automatic start, dry stages and end of drying sessions on every stored clip reading.
+  startDryWatch();
 
   // 4. Plugins (e.g. Discord Bot)
   pluginManager.register(discordPlugin);

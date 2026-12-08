@@ -175,3 +175,36 @@ export async function ensureCalibrationSchema(): Promise<void> {
     )`;
   schemaReady.calibration = true;
 }
+
+// Automatic dryness detection (services/clothes/dryWatch.ts, docs/DRY-DETECTION.md). Copy in
+// db/migrations/016_dry_detection.sql. Needs clips and drying_sessions first.
+//   - A session the clip started itself has no garment until someone picks one, and so no baseline
+//     estimate (predicted_min) either; picking a garment while it dries adds one (swapGarment), a
+//     record keeps none. Only real sessions may lack a garment.
+//   - stage1_at / stage2_at: when "almost dry" / "dry through" first held.
+//   - clips.auto_last_event_at: the hang the detection last acted on, so a session someone deletes
+//     is not created again from the same hang.
+//   - drying_notices: what the overview shows after login; read_at NULL = unread (one login, so
+//     read state is shared). At most one notice of each kind per session.
+export async function ensureDetectionSchema(): Promise<void> {
+  if (!dbClient.isConnected()) throw new DbUnavailableError();
+  const sql = dbClient.sql;
+  await sql`ALTER TABLE drying_sessions ALTER COLUMN garment_id DROP NOT NULL`;
+  await sql`ALTER TABLE drying_sessions ALTER COLUMN predicted_min DROP NOT NULL`;
+  await addConstraint(sql, 'drying_sessions', 'drying_sessions_garment_real_only', 'CHECK (garment_id IS NOT NULL OR NOT is_demo)');
+  await sql`ALTER TABLE drying_sessions ADD COLUMN IF NOT EXISTS stage1_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE drying_sessions ADD COLUMN IF NOT EXISTS stage2_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE clips ADD COLUMN IF NOT EXISTS auto_last_event_at TIMESTAMPTZ`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS drying_notices (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      session_id UUID NOT NULL REFERENCES drying_sessions(id) ON DELETE CASCADE,
+      clip_id UUID NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK (kind IN ('auto_start', 'stage1', 'stage2', 'auto_end')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      read_at TIMESTAMPTZ,
+      UNIQUE (session_id, kind)
+    )`;
+  await sql`CREATE INDEX IF NOT EXISTS drying_notices_unread_idx ON drying_notices (created_at DESC) WHERE read_at IS NULL`;
+  schemaReady.detection = true;
+}

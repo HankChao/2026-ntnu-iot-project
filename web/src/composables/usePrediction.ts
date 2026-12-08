@@ -40,10 +40,11 @@ export const MODE_TEXT: Record<GarmentMode, { badge: string; detail: string }> =
 };
 
 export interface LiveView {
-  dryTime: number;            // expected dry time (ms)
+  dryTime: number | null;     // expected dry time (ms); null: no estimate (no garment picked yet)
   moist: number | null;       // remaining moisture % (100 − progress); null when there is none
   estimated: boolean;         // moist is a time share, not measured (random forest)
-  done: boolean;              // measured progress says dry
+  done: boolean;              // measured progress says dry, or the dryness detection saw stage 2
+  almost: boolean;            // the dryness detection saw stage 1 ("almost dry") but not stage 2 yet
   overdue: boolean;           // past the expected time without a measured "dry"
   collecting: boolean;        // started a moment ago, the live prediction is not there yet
   source: string;
@@ -58,11 +59,14 @@ export function liveView(session: Session, now: number, predictionEnabled: boole
   const progress = source !== 'baseline' ? live?.progress ?? null : null;
   const moist = progress == null ? null : Math.max(0, Math.min(100, Math.round((1 - progress) * 100)));
   const measured = MEASURED.has(source);
-  const done = measured && progress != null && progress >= 0.95 && dryTime <= now;
+  // The dryness detection (docs/DRY-DETECTION.md) is measured too: stage 2 is "dry through".
+  const done = session.stage2At !== null || (measured && progress != null && progress >= 0.95 && dryTime !== null && dryTime <= now);
   return {
-    dryTime, moist, estimated: moist != null && !measured, done, overdue: !done && dryTime <= now,
+    dryTime, moist, estimated: moist != null && !measured, done, almost: !done && session.stage1At !== null,
+    overdue: !done && session.stage1At === null && dryTime !== null && dryTime <= now,
     collecting: source === 'baseline' && predictionEnabled && now - session.startedAt < COLLECTING_MIN * MIN,
-    source, sourceText: sourceLabel(source),
+    // Once the dryness detection has a stage, that is what the tile shows.
+    source, sourceText: session.stage1At !== null ? '自動判斷' : sourceLabel(source),
   };
 }
 

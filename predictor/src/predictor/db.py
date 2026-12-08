@@ -70,12 +70,13 @@ class Store:
             ORDER BY s.ended_at""")
 
     def labelled(self) -> list[dict]:
-        """有效標註的真實紀錄，衣物用紀錄現在所屬的衣物（紀錄可以被移到別件衣物）。"""
+        """有效標註的真實紀錄，衣物用紀錄現在所屬的衣物（紀錄可以被移到別件衣物）。
+        自動開始、還沒選衣物的紀錄（garment_id 是 NULL）不算進訓練和先驗；之後選了衣物就會算進那件衣物。"""
         return self._all("""
             SELECT s.id::text AS id, s.clip_id::text AS clip_id, s.garment_id::text AS garment_id,
                    s.started_at, s.ended_at, l.w0_g, l.w_end_g, l.loss_g, l.t_dry_h, l.rate_gph
             FROM session_labels l JOIN drying_sessions s ON s.id = l.session_id
-            WHERE l.valid AND NOT s.is_demo ORDER BY s.started_at""")
+            WHERE l.valid AND NOT s.is_demo AND s.garment_id IS NOT NULL ORDER BY s.started_at""")
 
     def readings(self, clip_id: str, start: datetime, end: datetime | None) -> pd.DataFrame:
         rows = self._all("""

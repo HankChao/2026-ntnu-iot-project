@@ -1,6 +1,7 @@
 """實驗 D：線上判斷「乾了」（兩階段）與自動開始／結束的門檻依據。說明見 iot_server/docs/DRY-DETECTION.md。
 
     uv run python scripts/dry_detection.py
+    uv run python scripts/dry_detection.py --expected   # 後端對照測試的標準答案（JSON）
 
 「線上」= 每一分鐘只用那一刻以前的資料判斷，和正式環境一樣。對照的真值是 evaluate.truth 的 t_dry
 （進度 ≥ 0.95 持續 10 分鐘，進度用整場資料算，只有收下以後才知道）。
@@ -19,6 +20,9 @@ D4 自動開始／結束的門檻依據：掛上時的重量跳動、掛上後 1
 
 輸出：out/csv/dry_stages.csv（D1、D2）、dry_no_w0.csv（D3）、dry_steps.csv（D4）
 """
+import json
+import sys
+
 import numpy as np
 import pandas as pd
 
@@ -88,6 +92,45 @@ def summary(name, d):
           f"提早 > 1 h {(d < -1).sum()}，|誤差| 中位數 {d.abs().median():.2f} h")
 
 
+def detect(o):
+    """一場（obs_frame）→ 各判斷第一次成立的時間（t_h，小時；沒成立是 nan）。
+    後端 app/src/services/clothes/dryDetection.ts 要算出一樣的結果（app/tests/dryDetection.test.ts）。"""
+    t = o["t_h"].to_numpy()
+    after = t >= MIN_H
+    w = smooth(o["w"].to_numpy())
+    loss = np.median(w[3:8]) - w
+    rate = -rolling_slope(w)
+    st1 = first_hold(after & (loss >= MIN_LOSS_G) & (rate <= REL_RATE * loss), t)
+    fixed = first_hold(after & (loss >= MIN_LOSS_G) & (rate <= FIXED_RATE), t)
+
+    ohm = o["ohm"].to_numpy()
+    lo0 = float(np.nanmedian(np.log10(np.clip(np.nan_to_num(ohm[3:13], posinf=1e9), 1, 1e9))))
+    r_usable = lo0 < np.log10(ADS_DRY_OHM)          # 一開始就到門檻的話，這場電阻不能用
+    r_dry = first_hold(after & (ohm >= ADS_DRY_OHM), t) if r_usable else np.nan
+
+    touch = smooth(o["touch"].to_numpy())
+    drop = np.nanmedian(touch[3:13]) - touch
+    tslope = rolling_slope(touch)
+    flat = np.abs(tslope) <= TOUCH_FLAT * np.maximum(np.abs(drop), TOUCH_MIN_DROP)
+    t_flat = first_hold(after & (t >= st1) & flat, t) if not np.isnan(st1) else np.nan
+
+    st2 = later(st1, earlier(r_dry, t_flat))
+    return dict(stage1=st1, fixed=fixed, r_dry=r_dry, t_flat=t_flat, stage2=st2, r_usable=bool(r_usable),
+                rate_all=rate)
+
+
+def rate_decay(t_all, rate_all, i0, k):
+    """沒有起始重量：從第 i0 分鐘才開始監測時，速率衰減法第一次成立的時間。"""
+    t = t_all[i0:]
+    rate = rate_all[i0:].copy()
+    rate[:WIN] = np.nan                       # 開始監測後還沒有完整的 30 分鐘視窗
+    ref = pd.Series(rate).rolling(30, min_periods=10).median().to_numpy()
+    ref[:SKIP_PEAK_MIN] = np.nan
+    peak = np.fmax.accumulate(np.nan_to_num(ref, nan=0))
+    observed = (t - t[0]) >= MIN_H
+    return first_hold(observed & (peak >= MIN_PEAK) & (rate <= k * peak), t)
+
+
 def stages():
     rows = []
     for s in SESSIONS:
@@ -95,29 +138,12 @@ def stages():
         o = obs_frame(m)
         tr = truth(m, s)
         t, prog = o["t_h"].to_numpy(), tr["progress"]
-        after = t >= MIN_H
 
         def p_at(th):
             return np.nan if np.isnan(th) else prog[min(np.searchsorted(t, th), len(t) - 1)]
 
-        w = smooth(o["w"].to_numpy())
-        loss = np.median(w[3:8]) - w
-        rate = -rolling_slope(w)
-        st1 = first_hold(after & (loss >= MIN_LOSS_G) & (rate <= REL_RATE * loss), t)
-        fixed = first_hold(after & (loss >= MIN_LOSS_G) & (rate <= FIXED_RATE), t)
-
-        ohm = o["ohm"].to_numpy()
-        lo0 = float(np.nanmedian(np.log10(np.clip(np.nan_to_num(ohm[3:13], posinf=1e9), 1, 1e9))))
-        r_usable = lo0 < np.log10(ADS_DRY_OHM)          # 一開始就到門檻的話，這場電阻不能用
-        r_dry = first_hold(after & (ohm >= ADS_DRY_OHM), t) if r_usable else np.nan
-
-        touch = smooth(o["touch"].to_numpy())
-        drop = np.nanmedian(touch[3:13]) - touch
-        tslope = rolling_slope(touch)
-        flat = np.abs(tslope) <= TOUCH_FLAT * np.maximum(np.abs(drop), TOUCH_MIN_DROP)
-        t_flat = first_hold(after & (t >= st1) & flat, t) if not np.isnan(st1) else np.nan
-
-        st2 = later(st1, earlier(r_dry, t_flat))
+        r = detect(o)
+        st1, fixed, r_dry, t_flat, st2 = r["stage1"], r["fixed"], r["r_dry"], r["t_flat"], r["stage2"]
         by = "" if np.isnan(st2) else ("電阻" if r_dry == earlier(r_dry, t_flat) else "電容")
         d = lambda th: rnd(th - tr["t_dry"])  # noqa: E731
         rows.append(dict(
@@ -147,15 +173,8 @@ def no_w0():
         row = dict(session=s["id"], garment=s["garment"], t_dry_h=rnd(tr["t_dry"]))
         for cut in CUTS:
             i0 = int(np.argmax(prog >= cut)) if cut > 0 else 0
-            t = t_all[i0:]
-            rate = rate_all[i0:].copy()
-            rate[:WIN] = np.nan                       # 開始監測後還沒有完整的 30 分鐘視窗
-            ref = pd.Series(rate).rolling(30, min_periods=10).median().to_numpy()
-            ref[:SKIP_PEAK_MIN] = np.nan
-            peak = np.fmax.accumulate(np.nan_to_num(ref, nan=0))
-            observed = (t - t[0]) >= MIN_H
             for k in KS:
-                th = first_hold(observed & (peak >= MIN_PEAK) & (rate <= k * peak), t)
+                th = rate_decay(t_all, rate_all, i0, k)
                 row[f"cut{int(cut * 100)}_k{int(k * 100)}_dh"] = rnd(th - tr["t_dry"])
         rows.append(row)
     df = pd.DataFrame(rows)
@@ -195,7 +214,22 @@ def steps():
           "removal_jump：收下前 10 分鐘 → 收下後 3–13 分鐘（只有結束後還有資料的場次）")
 
 
+def expected():
+    """後端對照測試（app/tests/dryDetection.test.ts）的標準答案：各判斷成立在掛上後第幾分鐘（沒成立是 null）。"""
+    out = {}
+    for s in SESSIONS:
+        o = obs_frame(load_session(s))
+        r = detect(o)
+        b = rate_decay(o["t_h"].to_numpy(), r["rate_all"], 0, KS[0])
+        out[s["id"]] = {k: None if np.isnan(v) else round(v * 60) for k, v in
+                        dict(stage1=r["stage1"], r_dry=r["r_dry"], t_flat=r["t_flat"], stage2=r["stage2"], no_w0=b).items()}
+    print(json.dumps(out, indent=2))
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--expected"]:
+        expected()
+        sys.exit()
     CSV_DIR.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 250)
     pd.set_option("display.max_columns", 40)

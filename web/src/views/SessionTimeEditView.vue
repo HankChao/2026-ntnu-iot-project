@@ -14,7 +14,7 @@
     <div class="head">
       <router-link :to="`/sessions/${id}`" class="back">← 晾衣紀錄</router-link>
       <div class="page-head">
-        <div class="title"><h1>修改時間</h1><DemoTag v-if="detail.demo" /><span class="muted">{{ detail.garment.name }}</span></div>
+        <div class="title"><h1>修改時間</h1><DemoTag v-if="detail.demo" /><span class="muted">{{ detail.garment?.name ?? UNASSIGNED_GARMENT }}</span></div>
       </div>
       <p v-if="mock.actionError.value" class="ui-note ui-note--error" role="alert">{{ mock.actionError.value }}</p>
     </div>
@@ -75,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { UNASSIGNED_GARMENT } from '../constants/garments';
 import { computed, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import DemoTag from '../components/clothes/DemoTag.vue';
