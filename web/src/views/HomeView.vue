@@ -29,10 +29,18 @@
 
         <!-- ===== just hung: the first 40 minutes ===== -->
         <template v-else-if="card.kind === 'confirm'">
-          <div class="center">
+          <div v-if="card.rough" class="center">
+            <span class="muted">預計乾燥時間</span>
+            <span class="eta num">{{ clock(card.rough.mid) }}</span>
+            <div class="range num">
+              <span>{{ clock(card.rough.low) }} <small>最早</small></span>
+              <span>{{ clock(card.rough.high) }} <small>最晚</small></span>
+            </div>
+            <span class="hint">已開始記錄，前 40 分鐘在確認是不是濕衣服，<br>之後時間會越來越準</span>
+          </div>
+          <div v-else class="center">
             <span class="headline">已開始記錄 {{ KAOMOJI.good }}</span>
-            <span v-if="card.rough" class="sub">大約<b>{{ partOfDayText(card.rough.mid, now) }}</b>會乾</span>
-            <span class="hint">前 40 分鐘在確認是不是濕衣服，<br>之後時間會越來越準</span>
+            <span class="hint">前 40 分鐘在確認是不是濕衣服，<br>確認後就會有預計時間</span>
           </div>
           <DryBlocks :percent="0" label="確認中…" />
           <WeatherCard v-if="cardRain ?? fineCard" v-bind="(cardRain ?? fineCard)!" />
@@ -75,7 +83,7 @@
 <script setup lang="ts">
 // The home page everyone sees: one thing first for each moment.
 //   nothing hanging → is today good for drying (kaomoji), when it may rain, the next 5 forecast slots;
-//   just hung (確認中, clips.pending_hang_at) → recording has started, roughly when it will be dry;
+//   just hung (確認中, clips.pending_hang_at) → recording has started, a drying time and range from past records;
 //   drying → when it will be dry, and a warning only when the rain comes before that;
 //   dry → 可以收了.
 // Rain counts wherever the clothes hang. Developer pages (manual start, records, charts) are in 開發者模式.
@@ -94,7 +102,7 @@ import { useDevMode } from '../composables/useDevMode';
 import { forecastCategory, observedCategory, type WeatherCategory } from '../utils/weatherIcon';
 import { clock } from '../utils/format';
 import {
-  KAOMOJI, MOOD_LINE, RAIN_CHANCE, dayPart, emptyMood, errorRatios, etaRange, hourText, partOfDayText, rainTitle, rainToday, roughMinutes, type Rain,
+  KAOMOJI, MOOD_LINE, RAIN_CHANCE, dayPart, emptyMood, errorRatios, etaRange, hourText, rainTitle, rainToday, roughMinutes, type Rain,
 } from '../utils/dryingDay';
 
 const MIN = 60_000;
@@ -239,7 +247,7 @@ const fineCard = computed(() => {
 
 const cardRain = computed(() => {
   const c = card.value;
-  if (c?.kind === 'confirm') return rainCardFor(c.rough?.mid ?? null, c.rough?.high ?? null, c.rough ? `大約${partOfDayText(c.rough.mid, now.value)}` : '');
+  if (c?.kind === 'confirm') return rainCardFor(c.rough?.mid ?? null, c.rough?.high ?? null, c.rough ? ` ${clock(c.rough.mid)} ` : '');
   if (c?.kind === 'drying') return rainCardFor(c.eta, c.high, c.eta === null ? '' : ` ${clock(c.eta)} `);
   return null;
 });
