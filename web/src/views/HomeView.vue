@@ -15,7 +15,8 @@
             <span class="headline">{{ emptyMoodNow ? MOOD_LINE[emptyMoodNow] : weatherProblem }}</span>
             <span class="hint">掛上濕衣服，就會自動開始記錄</span>
           </div>
-          <RainCard v-if="rain" tone="info" :title="rainTitle(rain)" :detail="rain.now ? undefined : untilText(rain)" :temp="outdoor?.temp ?? null" :hum="outdoor?.hum ?? null" />
+          <WeatherCard v-if="rain" tone="info" :title="rainTitle(rain)" :detail="rain.now ? undefined : untilText(rain)" :temp="outdoor?.temp ?? null" :hum="outdoor?.hum ?? null" />
+          <WeatherCard v-else-if="fineCard" v-bind="fineCard" />
           <div v-if="slots.length" class="slots" aria-label="接下來的天氣預報">
             <div v-for="(s, i) in slots" :key="s.start" class="slot" :class="{ now: i === 0 }">
               <span class="slot-time">{{ i === 0 ? '現在' : clock(s.start) }}</span>
@@ -34,7 +35,7 @@
             <span class="hint">前 40 分鐘在確認是不是濕衣服，<br>之後時間會越來越準</span>
           </div>
           <DryBlocks :percent="0" label="確認中…" />
-          <RainCard v-if="cardRain" v-bind="cardRain" />
+          <WeatherCard v-if="cardRain ?? fineCard" v-bind="(cardRain ?? fineCard)!" />
         </template>
 
         <!-- ===== drying ===== -->
@@ -49,7 +50,7 @@
             <span v-if="card.eta == null" class="hint">還沒有足夠的晾衣紀錄，選擇衣物後就會有預計時間</span>
           </div>
           <DryBlocks v-if="card.dryness != null" :percent="card.dryness" :label="card.label" :right="card.remain" />
-          <RainCard v-if="cardRain" v-bind="cardRain" />
+          <WeatherCard v-if="cardRain ?? fineCard" v-bind="(cardRain ?? fineCard)!" />
         </template>
 
         <!-- ===== dry ===== -->
@@ -59,7 +60,7 @@
             <span class="headline big">可以收了！</span>
             <span class="sub muted">{{ card.doneText }}</span>
           </div>
-          <RainCard v-if="rain" tone="warn" :title="`${rainTitle(rain)}，趁現在收`" />
+          <WeatherCard v-if="rain" tone="warn" :title="`${rainTitle(rain)}，趁現在收`" />
         </template>
 
         <div v-if="cards.length > 1" class="dots" role="group" aria-label="切換衣夾">
@@ -81,7 +82,7 @@
 import { computed, ref, watch } from 'vue';
 import HomeSky, { type SkyWeather } from '../components/home/HomeSky.vue';
 import DryBlocks from '../components/home/DryBlocks.vue';
-import RainCard from '../components/home/RainCard.vue';
+import WeatherCard from '../components/home/WeatherCard.vue';
 import WeatherIcon from '../components/weather/WeatherIcon.vue';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import { useClothesMock } from '../composables/useClothesMock';
@@ -90,7 +91,7 @@ import { liveView } from '../composables/usePrediction';
 import { useSettings } from '../composables/useSettings';
 import { useOutdoorWeather } from '../composables/useOutdoorWeather';
 import { useDevMode } from '../composables/useDevMode';
-import { forecastCategory, observedCategory } from '../utils/weatherIcon';
+import { forecastCategory, observedCategory, type WeatherCategory } from '../utils/weatherIcon';
 import { clock } from '../utils/format';
 import {
   KAOMOJI, MOOD_LINE, RAIN_CHANCE, dayPart, emptyMood, hourText, partOfDayText, rainTitle, rainToday, roughMinutes, type Rain,
@@ -213,6 +214,18 @@ const idx = ref(0);
 watch(() => cards.value.length, (n) => { if (idx.value >= n) idx.value = Math.max(0, n - 1); });
 const card = computed(() => cards.value[idx.value] ?? null);
 
+// No rain expected today: the weather now with the outdoor temperature and humidity (nothing without weather data).
+const FINE_TITLE: Record<WeatherCategory, string> = {
+  sunny: '天氣晴朗', 'partly-cloudy': '晴時多雲', cloudy: '多雲', overcast: '陰天', fog: '有霧', rain: '天氣不穩', thunder: '天氣不穩',
+};
+const fineCard = computed(() => {
+  const o = outdoor.value;
+  const category = observedCategory(o?.weather, nowSlot.value);
+  if (rain.value || !o || !category) return null;
+  return { tone: 'info' as const, category, title: FINE_TITLE[category], detail: category === 'sunny' ? '今天天氣都很好' : '今天不會下雨',
+    temp: o.temp, hum: o.hum };
+});
+
 const cardRain = computed(() => {
   const c = card.value;
   if (c?.kind === 'confirm') return rainCardFor(c.rough?.mid ?? null, c.rough?.high ?? null, c.rough ? `大約${partOfDayText(c.rough.mid, now.value)}` : '');
@@ -227,11 +240,14 @@ function hoursText(ms: number) {
 </script>
 
 <style scoped>
-.home { display: flex; justify-content: center; padding: 0 0 32px; }
+/* Phone: the sheet's colour runs to the bottom of the screen (no gray band under it). */
+.home { display: flex; justify-content: center; min-height: calc(100dvh - 65px); background: var(--sf); }
 .phone { width: 100%; max-width: 430px; display: flex; flex-direction: column; }
+.sheet { flex-grow: 1; }
 .sheet { position: relative; margin-top: -16px; padding: 24px 20px 20px; border-radius: 24px 24px 0 0; background: var(--sf);
   display: flex; flex-direction: column; gap: 16px; color: var(--tx); }
 @media (min-width: 431px) {
+  .home { min-height: 0; padding-bottom: 32px; background: transparent; }
   .phone { margin-top: 24px; border-radius: 28px; overflow: hidden; border: 1px solid var(--bd); }
   .sheet { border-radius: 24px 24px 0 0; }
 }
