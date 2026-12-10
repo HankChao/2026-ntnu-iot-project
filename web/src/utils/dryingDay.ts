@@ -72,6 +72,31 @@ export function partOfDayText(t: number, now: number): string {
   return t >= endOfDay(now) ? `明天${word}` : word;
 }
 
+// ----- earliest / latest around a drying time, from how far past estimates were off
+export interface ErrorRatios { low: number; high: number }
+/**
+ * actual ÷ estimated minutes of past dry records: the 20th and 80th percentile, widened so the range
+ * always contains the drying time itself (low ≤ 1 ≤ high). Needs at least 3 records; null otherwise.
+ */
+export function errorRatios(pairs: { estimated: number; actual: number }[]): ErrorRatios | null {
+  const r = pairs.filter((p) => p.estimated > 0 && p.actual > 0).map((p) => p.actual / p.estimated).sort((a, b) => a - b);
+  if (r.length < 3) return null;
+  const at = (q: number) => {
+    const i = (r.length - 1) * q, lo = Math.floor(i), hi = Math.ceil(i);
+    return r[lo] + (r[hi] - r[lo]) * (i - lo);
+  };
+  return { low: Math.min(1, at(0.2)), high: Math.max(1, at(0.8)) };
+}
+/**
+ * The ratios applied to the time still to go, so the range narrows as the clothes get drier.
+ * null once the drying time has passed.
+ */
+export function etaRange(eta: number, now: number, ratios: ErrorRatios): { low: number; high: number } | null {
+  const left = eta - now;
+  if (left <= 0) return null;
+  return { low: Math.round(now + left * ratios.low), high: Math.round(now + left * ratios.high) };
+}
+
 // ----- a rough drying time before there is a prediction
 export interface Rough { low: number; mid: number; high: number }
 /**

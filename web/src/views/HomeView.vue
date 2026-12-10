@@ -94,7 +94,7 @@ import { useDevMode } from '../composables/useDevMode';
 import { forecastCategory, observedCategory, type WeatherCategory } from '../utils/weatherIcon';
 import { clock } from '../utils/format';
 import {
-  KAOMOJI, MOOD_LINE, RAIN_CHANCE, dayPart, emptyMood, hourText, partOfDayText, rainTitle, rainToday, roughMinutes, type Rain,
+  KAOMOJI, MOOD_LINE, RAIN_CHANCE, dayPart, emptyMood, errorRatios, etaRange, hourText, partOfDayText, rainTitle, rainToday, roughMinutes, type Rain,
 } from '../utils/dryingDay';
 
 const MIN = 60_000;
@@ -163,6 +163,11 @@ function rainCardFor(eta: number | null, latest: number | null, etaText = eta ==
 
 // ----- what is hanging
 // A rough drying time from past records of the same kind (real or demo), for clothes without a prediction.
+// How far the starting estimates of past dry records were off (actual ÷ estimated), same kind.
+function ratiosFor(demo: boolean) {
+  return errorRatios(mock.state.records.filter((r) => r.demo === demo && r.outcome === 'dry' && r.actualMin != null && r.predictedMin != null)
+    .map((r) => ({ estimated: r.predictedMin!, actual: r.actualMin! })));
+}
 function roughFor(demo: boolean) {
   return roughMinutes(mock.state.records.filter((r) => r.demo === demo && r.outcome === 'dry' && r.actualMin != null).map((r) => r.actualMin!));
 }
@@ -193,6 +198,12 @@ const cards = computed<Card[]>(() => {
     }
     // No prediction and no starting estimate (no garment picked): a rough range from past records.
     let eta = v.dryTime, low: number | null = null, high: number | null = null;
+    // A prediction or starting estimate: earliest / latest from how far past estimates were off.
+    if (eta !== null) {
+      const ratios = ratiosFor(s.demo);
+      const range = ratios && etaRange(eta, t, ratios);
+      if (range) ({ low, high } = range);
+    }
     if (eta === null) {
       const r = roughFor(s.demo);
       if (r) { eta = s.startedAt + r.mid * MIN; low = s.startedAt + r.low * MIN; high = s.startedAt + r.high * MIN; }
