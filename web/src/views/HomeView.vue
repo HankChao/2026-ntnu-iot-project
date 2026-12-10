@@ -64,11 +64,13 @@
         <!-- ===== dry ===== -->
         <template v-else>
           <div class="center">
+            <span class="muted">衣服曬乾了<DemoTag v-if="card.demo" /></span>
             <span class="kao" aria-hidden="true">{{ KAOMOJI.good }}</span>
-            <span class="headline big">可以收了！</span>
+            <span class="headline big">可以收衣服了！</span>
             <span class="sub muted">{{ card.doneText }}</span>
           </div>
-          <WeatherCard v-if="rain" tone="warn" :title="`${rainTitle(rain)}，趁現在收`" />
+          <WeatherCard v-if="rain" tone="warn" :title="rain.now ? `${rainTitle(rain)}，記得收進來` : `${hourText(rain.at)}前記得收進來`"
+            :detail="rain.now ? undefined : rainTitle(rain)" />
         </template>
 
         <div v-if="cards.length > 1" class="dots" role="group" aria-label="切換衣夾">
