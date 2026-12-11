@@ -1,7 +1,7 @@
 <template>
   <div class="home">
     <div class="phone">
-      <HomeSky :part="part" :weather="skyWeather" :dryness="card?.kind === 'drying' || card?.kind === 'done' ? card.dryness : card?.kind === 'confirm' ? 0 : null"
+      <HomeSky :part="part" :weather="skyWeather" :dryness="card?.kind === 'drying' ? (card.dryness ?? 0) : card?.kind === 'done' ? card.dryness : card?.kind === 'confirm' ? 0 : null"
         :show-percent="card?.kind === 'drying' ? card.dryness != null : card?.kind === 'done'" />
 
       <section class="sheet" aria-live="polite">
@@ -40,7 +40,7 @@
           </div>
           <div v-else class="center">
             <span class="headline">已開始記錄 {{ KAOMOJI.good }}</span>
-            <span class="hint">前 40 分鐘在確認是不是濕衣服，<br>確認後就會有預計時間</span>
+            <span class="hint">前 40 分鐘在確認是不是濕衣服。<br>晾乾 3 次以上，就能預估幾點會乾</span>
           </div>
           <DryBlocks :percent="0" label="確認中…" />
           <WeatherCard v-if="cardRain ?? fineCard" v-bind="(cardRain ?? fineCard)!" />
@@ -49,13 +49,14 @@
         <!-- ===== drying ===== -->
         <template v-else-if="card.kind === 'drying'">
           <div class="center">
-            <span class="muted">預計乾燥時間<DemoTag v-if="card.demo" /></span>
-            <span class="eta num">{{ card.eta == null ? '—' : clock(card.eta) }}</span>
+            <span class="muted">{{ card.eta == null ? '晾衣中' : '預計乾燥時間' }}<DemoTag v-if="card.demo" /></span>
+            <span v-if="card.eta != null" class="eta num">{{ clock(card.eta) }}</span>
+            <span v-else class="headline">還不知道幾點會乾</span>
             <div v-if="card.low != null && card.high != null" class="range num">
               <span>{{ clock(card.low) }} <small>最早</small></span>
               <span>{{ clock(card.high) }} <small>最晚</small></span>
             </div>
-            <span v-if="card.eta == null" class="hint">還沒有足夠的晾衣紀錄，選擇衣物後就會有預計時間</span>
+            <span v-if="card.eta == null" class="hint">已經晾了 {{ card.elapsed }}。<br>晾乾 3 次以上，就能預估幾點會乾</span>
           </div>
           <DryBlocks v-if="card.dryness != null" :percent="card.dryness" :label="card.label" :right="card.remain" />
           <WeatherCard v-if="cardRain ?? fineCard" v-bind="(cardRain ?? fineCard)!" />
@@ -183,7 +184,7 @@ function roughFor(demo: boolean) {
 }
 type Card =
   | { kind: 'confirm'; key: string; demo: boolean; rough: { low: number; mid: number; high: number } | null }
-  | { kind: 'drying'; key: string; demo: boolean; dryness: number | null; eta: number | null; low: number | null; high: number | null; label: string; remain: string }
+  | { kind: 'drying'; key: string; demo: boolean; dryness: number | null; eta: number | null; low: number | null; high: number | null; label: string; remain: string; elapsed: string }
   | { kind: 'done'; key: string; demo: boolean; dryness: number; doneText: string };
 
 const cards = computed<Card[]>(() => {
@@ -227,7 +228,7 @@ const cards = computed<Card[]>(() => {
     }
     out.push({ kind: 'drying', key: s.id, demo: s.demo, dryness, eta, low, high,
       label: v.almost ? '差不多乾了' : estimated ? '乾燥中（估計）' : '乾燥中…',
-      remain: eta === null ? '' : v.overdue ? '已超過預計時間' : remainText(eta) });
+      remain: eta === null ? '' : v.overdue ? '已超過預計時間' : remainText(eta), elapsed: hoursText(t - s.startedAt) });
   }
   return out;
 });
