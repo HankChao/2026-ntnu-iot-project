@@ -60,7 +60,7 @@ ESP32 智慧衣夾 → MQTT → 後端加上收到時間 → PostgreSQL → 網�
   - 沒在晾：確認掛上濕衣服（掛上後 40 分鐘）就建立晾衣，開始時間回推到掛上那一分鐘，`garment_id`、`predicted_min` 是 `NULL`（**未指定衣物**，只有實體衣夾的晾衣可以）；`clips.auto_last_event_at` 記下處理過的掛上，刪掉的晾衣不會再被建回來。選衣物走原本的 `PATCH /sessions/:id/garment`（會補上起始估計）。
   - 晾衣中：第 1／2 階段第一次成立時寫 `drying_sessions.stage1_at`／`stage2_at`；收下或換掛下一件濕衣服時自動結束（過了第 1 階段是 `dry`，否則 `early`）。
   - 通知存在 `drying_notices`（`auto_start`、`stage1`、`stage2`、`auto_end`，每場每種一則）：`GET /notices?unread=1`（新的在前，最多 50）、`POST /notices/:id/read`、`POST /notices/read-all`。總覽的提醒列把未讀通知排在最前面。
-  - 確認中：掛上後還沒滿 40 分鐘（還不知道是濕是乾）時，`clips.pending_hang_at` 記下掛上的時間（`findPendingHang`），`GET /clips` 每支衣夾都有這個欄位，首頁顯示「已開始記錄・確認中」；確認了（建立晾衣或判斷是乾衣服）或衣夾正在晾衣時清成 `NULL`，改了會送 `drying_changed`（`entity: 'clip'`）。欄位由 `ensureDetectionSchema()` 建立（migration 017）。
+  - 確認中：掛上後還沒滿 40 分鐘（還不知道是濕是乾）時，`clips.pending_hang_at` 記下掛上的時間（`findPendingHang`），`GET /clips` 每支衣夾都有這個欄位，首頁顯示「已開始記錄・確認中」；確認了（建立晾衣或判斷是乾衣服）、40 分鐘內又拿走（重量回到掛上前 `HANG_JUMP` 以內）或衣夾正在晾衣時清成 `NULL`，改了會送 `drying_changed`（`entity: 'clip'`）。欄位由 `ensureDetectionSchema()` 建立（migration 017）。
   - 只判斷有重量校正（`clip_scales`）的實體衣夾。改門檻要 `dryDetection.ts` 和 `clothes_predict/scripts/dry_detection.py` 一起改，`app/tests/dryDetection.test.ts` 用 `clothes_predict/data` 的 10 場資料比對兩邊的觸發時間。表由 `ensureDetectionSchema()` 建立（migration 016）。
 - 起始估計（`prediction.ts`）：這件衣物過去 `dry` 紀錄的平均，沒有紀錄用材質預設值 `BASE_MINUTES`（要和 `web/src/constants/garments.ts` 一致）。開始晾衣時存成 `predicted_min`，也是即時預測的後備。
 - 即時預測（`livePrediction.ts`，詳見 `docs/PREDICTION.md`）：
