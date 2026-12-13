@@ -4,7 +4,7 @@
       <h2 class="section-title">新增衣夾</h2>
     </div>
     <div class="panel claim-panel">
-      <p class="muted-2">新衣夾連上伺服器後不會直接出現，要掃描衣夾上的 QR code 新增，別人的衣夾不會跑進來。先替衣夾印一張貼紙：</p>
+      <p class="muted-2">新衣夾連上伺服器後不會直接出現，要用帳號掃描衣夾上的 QR code 才會新增，別人的衣夾不會跑進來。這裡替衣夾印貼紙：</p>
       <form class="make" @submit.prevent="show(typedId)">
         <input v-model="typedId" class="ui-input mono" aria-label="衣夾編號" placeholder="衣夾編號，例如 FC012CD245E0" autocomplete="off" />
         <button type="submit" class="ui-btn" :disabled="!typedId.trim()">產生 QR code</button>
@@ -13,11 +13,10 @@
       <p v-if="error || listError" class="ui-note ui-note--error" role="alert">{{ error || listError }}</p>
 
       <div v-if="unclaimed.length" class="list">
-        <span class="label">已連上、還沒新增的衣夾</span>
+        <span class="label">已連上、還沒新增的衣夾（印貼紙後掃描新增）</span>
         <div v-for="d in unclaimed" :key="d.device_id" class="item">
           <span class="item-text"><b class="mono">{{ d.device_id }}</b><small>最後回報 {{ agoText(Date.now() - Date.parse(d.last_seen_at)) }}</small></span>
-          <button type="button" class="ui-btn" @click="show(d.device_id)">QR code</button>
-          <button type="button" class="ui-btn ui-btn--primary" @click="addFound(d.device_id)">新增</button>
+          <button type="button" class="ui-btn" @click="show(d.device_id)">印 QR 貼紙</button>
         </div>
       </div>
       <p v-else-if="loaded" class="hint">目前沒有等待新增的衣夾。</p>
@@ -56,7 +55,7 @@ import { agoText } from '../../utils/format';
 import { claimUrl, codeText, printSticker, qrSvg } from '../../utils/claimQr';
 
 const origin = window.location.origin;
-const { unclaimed, loaded, error: listError, addFound } = useUnclaimed();
+const { unclaimed, loaded, error: listError } = useUnclaimed();
 const error = ref('');
 const typedId = ref('');
 const dialog = ref<HTMLDialogElement>();

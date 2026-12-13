@@ -251,7 +251,6 @@ import AirboxSelect from '../components/clothes/AirboxSelect.vue';
 import { SHAPES, UNASSIGNED_GARMENT } from '../constants/garments';
 import { useTheme } from '../composables/useTheme';
 import { dryingState } from '../composables/useDrying';
-import { useUnclaimed } from '../composables/useUnclaimed';
 import { useClothesLive } from '../composables/useClothesData';
 import { dryAt, moistureAt, moistureCurve, useClothesMock } from '../composables/useClothesMock';
 import { liveView } from '../composables/usePrediction';
@@ -385,12 +384,7 @@ const realNote = computed(() => settings.prediction_enabled
 // Drying notices (useNotices.ts) come first; a click opens what they are about and marks them read.
 const { notices, markRead } = useNotices();
 const noticeAlerts = computed(() => notices.value.map((n) => ({ ...noticeText(n), open: () => openNotice(n) })));
-// A clip that connected but has not been added yet: one tap opens /claim (like a smart home app's 發現新裝置).
-const { unclaimed, addFound } = useUnclaimed();
-const unclaimedAlerts = computed(() => unclaimed.value.map((d) => ({
-  msg: `發現新的衣夾（${d.device_id}），`, action: '按這裡新增', open: () => void addFound(d.device_id),
-})));
-const idleAlerts = computed(() => [...unclaimedAlerts.value, ...noticeAlerts.value]);
+const idleAlerts = noticeAlerts;
 function openNotice(n: Notice) {
   void markRead(n.id);
   void router.push(noticeLink(n));
@@ -398,7 +392,7 @@ function openNotice(n: Notice) {
 const alerts = computed(() => {
   const c = cur.value;
   if (!c) return [];
-  const out: { msg: string; action: string; open?: () => void }[] = [...unclaimedAlerts.value, ...noticeAlerts.value];
+  const out: { msg: string; action: string; open?: () => void }[] = [...noticeAlerts.value];
   for (const h of pendingHangs.value) out.push({ msg: `${h.name} 偵測到掛上衣服，`, action: '確認中，40 分鐘內會自動開始晾衣' });
   // The weather is demo data, so it only warns about demo sessions.
   const w = c.session.demo ? demoWeather.value : null;

@@ -32,15 +32,7 @@
 
       <!-- add -->
       <form v-else class="form" @submit.prevent="submit">
-        <p class="muted-2">{{ fromQr ? '掃描衣夾上的 QR code 後，確認名稱就能新增。' : '用手機相機掃描衣夾上的 QR code 最快；也可以在這裡輸入貼紙上的編號和認領碼。' }}</p>
-        <!-- Clips that already connected: one tap, no typing (the code is read for the logged-in owner). -->
-        <div v-if="!fromQr && unclaimed.length" class="found">
-          <span class="found-label">已經連上的新衣夾</span>
-          <div v-for="d in unclaimed" :key="d.device_id" class="found-item">
-            <span class="found-text"><b class="mono">{{ d.device_id }}</b><small>最後回報 {{ agoText(Date.now() - Date.parse(d.last_seen_at)) }}</small></span>
-            <button type="button" class="ui-btn ui-btn--primary" @click="addFound(d.device_id)">新增這支</button>
-          </div>
-        </div>
+        <p class="muted-2">{{ fromQr ? '掃描衣夾上的 QR code 後，確認名稱就能新增。' : '用手機相機掃描衣夾上的 QR code；掃不到時，輸入貼紙上的編號和認領碼。' }}</p>
         <div v-if="!fromQr" class="row">
           <div class="ui-field">
             <label for="claim-id">衣夾編號</label>
@@ -77,10 +69,8 @@ import { useRoute } from 'vue-router';
 import { ApiError } from '../api';
 import { claimsApi, type ClaimStatus } from '../api/claims.api';
 import { agoText } from '../utils/format';
-import { useUnclaimed } from '../composables/useUnclaimed';
 
 const route = useRoute();
-const { unclaimed, addFound } = useUnclaimed();
 const q = (key: string) => (typeof route.query[key] === 'string' ? (route.query[key] as string) : '');
 const deviceId = ref(q('d').toUpperCase());
 const code = ref(q('c'));
@@ -101,7 +91,7 @@ async function loadStatus() {
   }
 }
 onMounted(loadStatus);
-// 新增這支 on the same page: the query changes, this view stays.
+// A new query on the same page (another scan while it is open): this view stays.
 watch(() => route.fullPath, () => {
   deviceId.value = q('d').toUpperCase(); code.value = q('c');
   status.value = null; added.value = null; error.value = ''; loadError.value = '';
@@ -133,11 +123,6 @@ async function submit() {
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 14px 16px; border-radius: 12px; background: var(--sf2); }
 .facts dt { color: var(--mu); }
 .facts dd { margin: 0; text-align: right; }
-.found { display: flex; flex-direction: column; gap: 8px; }
-.found-label { font-size: 0.875rem; color: var(--mu); }
-.found-item { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 16px; border-radius: 12px; background: var(--sf2); }
-.found-text { flex: 1 1 200px; display: flex; flex-direction: column; min-width: 0; }
-.found-text small { color: var(--mu); }
 .steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; line-height: 1.6; }
 .btns { display: flex; flex-wrap: wrap; gap: 10px; }
 .muted-2 { color: var(--tx2); }
