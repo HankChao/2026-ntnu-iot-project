@@ -99,7 +99,7 @@
         </div>
 
         <!-- ===== nothing is drying (05) ===== -->
-        <div v-else class="stage">
+        <div v-else class="stage stage--idle">
           <div class="carousel">
             <div class="track-wrap">
               <svg class="line" aria-hidden="true" width="100%" height="60" viewBox="0 0 100 60" preserveAspectRatio="none"><path d="M0,15 Q50,30 100,15" fill="none" :stroke="palette.tx2" stroke-width="2.5" vector-effect="non-scaling-stroke" /></svg>
@@ -609,11 +609,31 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
   .more-link { display: none; }
 }
 
+/* Phones: one column, the status and its numbers within the first screen. The garment shrinks
+   (the clothesline scales with it), tiles and type get tighter, buttons share the width. */
 @media (max-width: 640px) {
-  .hero-inner { padding: 28px 16px 16px; }
-  .stage { min-height: 0; gap: 24px; }
-  .name { font-size: 2.25rem; }
-  .idle-title { font-size: 1.75rem; }
+  .hero-inner { padding: 20px 16px 16px; gap: 16px; }
+  .hero h1 { font-size: 1.25rem; }
+  .stage { min-height: 0; gap: 16px; }
+  .track-wrap :deep(.garment) { max-width: min(220px, 58vw); }
+  .stage--idle .track-wrap :deep(.garment) { max-width: 150px; }
+  .dots { margin-top: 0; }
   .nav-btn { width: 44px; height: 44px; }
+  .view { gap: 20px; }
+  .name { font-size: 1.75rem; }
+  .idle-intro { gap: 10px; }
+  .idle-title { font-size: 1.5rem; }
+  .idle-intro .ui-btn { align-self: stretch; justify-content: center; }
+  .tiles { gap: 10px; }
+  .tile { padding: 14px 16px; }
+  .label { font-size: 0.8125rem; }
+  .big { font-size: 1.5rem; }
+  .big small { font-size: 0.875rem; }
+  .actions > * { flex: 1 1 0; }
+  .actions .ui-btn { width: 100%; justify-content: center; }
+  .alert-slot { height: auto; min-height: 64px; }
+  .alert { padding: 12px 16px; font-size: 0.9375rem; }
+  .card-panel { padding: 20px; }
+  .card-panel h2 { font-size: 1.25rem; }
 }
 </style>
