@@ -57,6 +57,8 @@
       </div>
     </section>
 
+    <ClipClaimPanel />
+
     <section aria-label="空氣盒子" class="section">
       <div class="row-head">
         <h2 class="section-title">空氣盒子</h2>
@@ -124,6 +126,7 @@ import { useClothesLive } from '../composables/useClothesData';
 import { useClothesMock } from '../composables/useClothesMock';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import FirmwareDialog from '../components/clothes/FirmwareDialog.vue';
+import ClipClaimPanel from '../components/clothes/ClipClaimPanel.vue';
 import { FIRMWARE_PHASE, useFirmware } from '../composables/useFirmware';
 import type { ClipReading } from '../composables/useDrying';
 import { ohmText, type Divider } from '../utils/resistance';
@@ -152,7 +155,7 @@ const clips = computed(() => mock.devices.value.map((device) => {
 // A real clip that is not sending: never seen, or how long ago it stopped. Server-wide trouble comes first.
 const offlineText = (c: { device: { deviceId: string | null }; status: { latest: ClipReading | null } }) =>
   /異常|尚未連線/.test(connectionText.value) ? connectionText.value
-    : !c.device.deviceId && !c.status.latest ? '等待衣夾第一次連線：設定好衣夾的 Wi-Fi 與 MQTT 主機後會自動出現在這裡'
+    : !c.device.deviceId && !c.status.latest ? '還沒有衣夾：在下面「新增衣夾」印 QR 貼紙，掃描新增後設定好 Wi-Fi 就會出現在這裡'
       : '沒有收到資料，可能沒電、在睡眠中斷線或不在 Wi-Fi 範圍內';
 // Weight in grams once the clip is calibrated, resistance in ohms once it has a divider setting; capacitance stays raw.
 const rawLine = (reading: ClipReading | null, dividers: Divider[], scales: Scale[]) => reading

@@ -15,6 +15,8 @@ export const OPEN_ROUTES = new Set([
   'Home', 'Settings', 'Login',
   // linked from the overview: manual start, choosing / adding a garment, the record, the clip, all records and devices, the weather
   'StartFlow', 'GarmentDetail', 'SessionDetail', 'Sessions', 'ClipDetail', 'Devices', 'Weather',
+  // where a clip's QR sticker leads
+  'Claim',
 ]);
 
 export function useDevMode() {

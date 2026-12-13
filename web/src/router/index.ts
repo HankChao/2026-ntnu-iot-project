@@ -10,6 +10,8 @@ const routes = [
   // 簡易版首頁（#40），開發者模式才看得到
   { path: '/simple', name: 'Simple', component: () => import('../views/HomeView.vue') },
   { path: '/start', name: 'StartFlow', component: () => import('../views/StartFlowView.vue') },
+  // 掃描衣夾 QR 貼紙後的新增頁
+  { path: '/claim', name: 'Claim', component: () => import('../views/ClaimView.vue') },
   { path: '/devices', name: 'Devices', component: () => import('../views/DevicesView.vue') },
   { path: '/clips/:id', name: 'ClipDetail', component: () => import('../views/ClipDetailView.vue') },
   // 衣物管理：衣物列表 → 衣物詳細；全部晾衣紀錄 → 單筆紀錄

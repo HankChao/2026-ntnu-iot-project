@@ -5,47 +5,73 @@ import { requireSql, type Sql } from '../client';
 export const withDrying = <T>(work: (tx: Sql) => Promise<T>): Promise<T> => requireSql('drying').begin(work);
 
 // ===== Device id → clip =====
-// The clip a device id belongs to. An id seen for the first time takes over the real clip that has
-// no device yet (the placeholder 衣夾-01, or the clip that owns the readings from before clips had
-// ids); when there is none, a new clip is created. Names can be changed on the dashboard.
+// The clip a device id belongs to, or null when the device has not been added (claimed) yet: then it
+// is listed in unclaimed_devices (firstSeen: this is its first message) and its readings are dropped.
+// A clip is added with the code on its QR sticker (claimDevice, services/clothes/claims.service.ts).
 const knownDevices = new Map<string, string>();
-// created: this call registered the device (took over the placeholder clip or made a new one).
-export async function clipForDevice(deviceId: string): Promise<{ id: string; created: boolean }> {
+export async function clipForDevice(deviceId: string): Promise<{ id: string | null; firstSeen: boolean }> {
   const cached = knownDevices.get(deviceId);
-  if (cached) return { id: cached, created: false };
+  if (cached) return { id: cached, firstSeen: false };
   const sql = requireSql('clothes');
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      let created = false;
-      let id: string | undefined = (await sql`SELECT id FROM clips WHERE device_id = ${deviceId}`)[0]?.id;
-      if (!id) {
-        id = (await sql`
-          UPDATE clips SET device_id = ${deviceId}, updated_at = now()
-          WHERE device_id IS NULL AND id = (SELECT id FROM clips WHERE NOT is_demo AND device_id IS NULL ORDER BY created_at, id LIMIT 1)
-          RETURNING id`)[0]?.id;
-        created = Boolean(id);
-      }
-      if (!id) {
-        // The lowest 衣夾-NN no clip uses, demo ones included, so two cards never share a name.
-        const taken = new Set((await sql`SELECT lower(name) AS name FROM clips`).map((row: { name: string }) => row.name));
-        let number = 1;
-        while (taken.has(`衣夾-${String(number).padStart(2, '0')}`)) number += 1;
-        const name = `衣夾-${String(number).padStart(2, '0')}`;
-        id = (await sql`INSERT INTO clips (name, device_id) VALUES (${name}, ${deviceId}) RETURNING id`)[0].id as string;
-        created = true;
-        console.log(`[Clothes] New clip ${name} registered for device ${deviceId}`);
-      }
-      knownDevices.set(deviceId, id!);
-      return { id: id!, created };
-    } catch (error: any) {
-      // Unique violation: another message registered this device, or the name is taken. Look again.
-      if ((error?.errno ?? error?.code) !== '23505') throw error;
-    }
+  const id: string | undefined = (await sql`SELECT id FROM clips WHERE device_id = ${deviceId}`)[0]?.id;
+  if (id) {
+    knownDevices.set(deviceId, id);
+    return { id, firstSeen: false };
   }
-  throw new Error(`Clip for device ${deviceId} could not be registered`);
+  const rows = await requireSql('claims')`
+    INSERT INTO unclaimed_devices (device_id) VALUES (${deviceId})
+    ON CONFLICT (device_id) DO UPDATE SET last_seen_at = now()
+    RETURNING (xmax = 0) AS inserted`;
+  return { id: null, firstSeen: Boolean(rows[0]?.inserted) };
 }
 
-export async function clipIdForDevice(deviceId: string): Promise<string> {
+export type UnclaimedDevice = { device_id: string; first_seen_at: Date; last_seen_at: Date };
+export async function listUnclaimed(): Promise<UnclaimedDevice[]> {
+  return requireSql('claims')`SELECT device_id, first_seen_at, last_seen_at FROM unclaimed_devices ORDER BY last_seen_at DESC`;
+}
+export async function unclaimedDevice(deviceId: string): Promise<UnclaimedDevice | null> {
+  return (await requireSql('claims')`SELECT device_id, first_seen_at, last_seen_at FROM unclaimed_devices WHERE device_id = ${deviceId}`)[0] ?? null;
+}
+export async function clipOfDevice(deviceId: string): Promise<{ id: string; name: string } | null> {
+  return (await requireSql('clothes')`SELECT id, name FROM clips WHERE device_id = ${deviceId}`)[0] ?? null;
+}
+export async function claimSecret(): Promise<string> {
+  return (await requireSql('claims')`SELECT secret FROM clip_claim_secret`)[0].secret;
+}
+
+// Adds a device (its code already checked): it takes over the real clip that has no device yet (the
+// placeholder 衣夾-01 of a new database), else a new clip is created. name: null picks the lowest free
+// 衣夾-NN. A name another clip has → unique violation (23505) for the caller to report.
+export async function claimDevice(deviceId: string, name: string | null): Promise<{ id: string; name: string; created: boolean }> {
+  const result = await requireSql('claims').begin(async (tx) => {
+    const existing = (await tx`SELECT id, name FROM clips WHERE device_id = ${deviceId}`)[0];
+    if (existing) return { id: existing.id as string, name: existing.name as string, created: false };
+    const placeholder = (await tx`
+      SELECT id, name FROM clips WHERE NOT is_demo AND device_id IS NULL ORDER BY created_at, id LIMIT 1 FOR UPDATE`)[0];
+    let row: { id: string; name: string };
+    if (placeholder) {
+      row = (await tx`UPDATE clips SET device_id = ${deviceId}, name = ${name ?? placeholder.name}, updated_at = now()
+        WHERE id = ${placeholder.id} RETURNING id, name`)[0] as { id: string; name: string };
+    } else {
+      let chosen = name;
+      if (!chosen) {
+        // The lowest 衣夾-NN no clip uses, demo ones included, so two cards never share a name.
+        const taken = new Set((await tx`SELECT lower(name) AS name FROM clips`).map((r: { name: string }) => r.name));
+        let number = 1;
+        while (taken.has(`衣夾-${String(number).padStart(2, '0')}`)) number += 1;
+        chosen = `衣夾-${String(number).padStart(2, '0')}`;
+      }
+      row = (await tx`INSERT INTO clips (name, device_id) VALUES (${chosen}, ${deviceId}) RETURNING id, name`)[0] as { id: string; name: string };
+    }
+    await tx`DELETE FROM unclaimed_devices WHERE device_id = ${deviceId}`;
+    return { ...row, created: true };
+  });
+  knownDevices.set(deviceId, result.id);
+  if (result.created) console.log(`[Clothes] Clip ${result.name} added for device ${deviceId}`);
+  return result;
+}
+
+export async function clipIdForDevice(deviceId: string): Promise<string | null> {
   return (await clipForDevice(deviceId)).id;
 }
 
