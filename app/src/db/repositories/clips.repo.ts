@@ -13,7 +13,7 @@ export async function clipForDevice(deviceId: string): Promise<{ id: string | nu
   const cached = knownDevices.get(deviceId);
   if (cached) return { id: cached, firstSeen: false };
   const sql = requireSql('clothes');
-  const id: string | undefined = (await sql`SELECT id FROM clips WHERE device_id = ${deviceId}`)[0]?.id;
+  const id: string | undefined = (await sql`SELECT id FROM clips WHERE device_id = ${deviceId} AND removed_at IS NULL`)[0]?.id;
   if (id) {
     knownDevices.set(deviceId, id);
     return { id, firstSeen: false };
@@ -33,19 +33,26 @@ export async function unclaimedDevice(deviceId: string): Promise<UnclaimedDevice
   return (await requireSql('claims')`SELECT device_id, first_seen_at, last_seen_at FROM unclaimed_devices WHERE device_id = ${deviceId}`)[0] ?? null;
 }
 export async function clipOfDevice(deviceId: string): Promise<{ id: string; name: string } | null> {
-  return (await requireSql('clothes')`SELECT id, name FROM clips WHERE device_id = ${deviceId}`)[0] ?? null;
+  return (await requireSql('clothes')`SELECT id, name FROM clips WHERE device_id = ${deviceId} AND removed_at IS NULL`)[0] ?? null;
 }
 export async function claimSecret(): Promise<string> {
   return (await requireSql('claims')`SELECT secret FROM clip_claim_secret`)[0].secret;
 }
 
-// Adds a device (its code already checked): it takes over the real clip that has no device yet (the
-// placeholder 衣夾-01 of a new database), else a new clip is created. name: null picks the lowest free
+// Adds a device (its code already checked): a clip removed earlier comes back with its history, else
+// it takes over the real clip that has no device yet (the placeholder 衣夾-01 of a new database), else
+// a new clip is created. name: null picks the lowest free
 // 衣夾-NN. A name another clip has → unique violation (23505) for the caller to report.
 export async function claimDevice(deviceId: string, name: string | null): Promise<{ id: string; name: string; created: boolean }> {
   const result = await requireSql('claims').begin(async (tx) => {
-    const existing = (await tx`SELECT id, name FROM clips WHERE device_id = ${deviceId}`)[0];
-    if (existing) return { id: existing.id as string, name: existing.name as string, created: false };
+    const existing = (await tx`SELECT id, name, removed_at FROM clips WHERE device_id = ${deviceId} FOR UPDATE`)[0];
+    if (existing && !existing.removed_at) return { id: existing.id as string, name: existing.name as string, created: false };
+    if (existing) {
+      const row = (await tx`UPDATE clips SET removed_at = NULL, name = ${name ?? existing.name}, updated_at = now()
+        WHERE id = ${existing.id} RETURNING id, name`)[0] as { id: string; name: string };
+      await tx`DELETE FROM unclaimed_devices WHERE device_id = ${deviceId}`;
+      return { ...row, created: true };
+    }
     const placeholder = (await tx`
       SELECT id, name FROM clips WHERE NOT is_demo AND device_id IS NULL ORDER BY created_at, id LIMIT 1 FOR UPDATE`)[0];
     let row: { id: string; name: string };
@@ -77,7 +84,7 @@ export async function clipIdForDevice(deviceId: string): Promise<string | null> 
 
 // The clip used when a request names none: the first real clip. Null before the drying schema has created it.
 export async function defaultClipId(): Promise<string | null> {
-  const rows = await requireSql('clothes')`SELECT id FROM clips WHERE NOT is_demo ORDER BY created_at, id LIMIT 1`;
+  const rows = await requireSql('clothes')`SELECT id FROM clips WHERE NOT is_demo AND removed_at IS NULL ORDER BY created_at, id LIMIT 1`;
   return rows[0]?.id ?? null;
 }
 
@@ -99,7 +106,7 @@ export async function listClipRows(includeDemo: boolean): Promise<ClipRow[]> {
   return requireSql('drying')`
     SELECT c.id, c.name, c.device_id, c.airbox_id, c.predict_method, c.clip_weight_g, c.is_demo, c.created_at, c.updated_at, c.pending_hang_at,
       (SELECT r.id FROM clothes_raw r WHERE r.clip_id = c.id ORDER BY r.timestamp DESC, r.id DESC LIMIT 1) AS last_id
-    FROM clips c WHERE ${includeDemo} OR NOT c.is_demo ORDER BY c.is_demo, lower(c.name)`;
+    FROM clips c WHERE (${includeDemo} OR NOT c.is_demo) AND c.removed_at IS NULL ORDER BY c.is_demo, lower(c.name)`;
 }
 
 // The newest readings found by listClipRows (last_id), read at once.
@@ -135,6 +142,21 @@ export async function updateClipRow(tx: Sql, id: string, next: ClipSettings) {
     WHERE id = ${id}::uuid
     RETURNING id, name, device_id, airbox_id, predict_method, clip_weight_g, is_demo, created_at, updated_at`;
   return rows[0];
+}
+
+// Removes a real clip from the account: hidden from the lists, its device unclaimed again (its next
+// message lists it), readings, sessions and calibrations kept for scanning it back. Returns false
+// while it is drying. Queued firmware updates are cancelled.
+export async function removeRealClip(tx: Sql, id: string): Promise<boolean> {
+  if ((await tx`SELECT 1 FROM drying_sessions WHERE clip_id = ${id}::uuid AND ended_at IS NULL`).length) return false;
+  const rows = await tx`UPDATE clips SET removed_at = now(), pending_hang_at = NULL, updated_at = now()
+    WHERE id = ${id}::uuid RETURNING device_id`;
+  if ((await tx`SELECT to_regclass('firmware_jobs') IS NOT NULL AS ok`)[0]?.ok) {
+    await tx`UPDATE firmware_jobs SET state = 'cancelled', updated_at = now() WHERE clip_id = ${id}::uuid AND state IN ('queued', 'downloading')`;
+  }
+  const deviceId: string | null = rows[0]?.device_id ?? null;
+  if (deviceId) knownDevices.delete(deviceId);
+  return true;
 }
 
 // A demo clip and its demo sessions.

@@ -13,3 +13,6 @@ CREATE TABLE IF NOT EXISTS unclaimed_devices (
   first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- A removed real clip keeps its device id, readings and sessions (only hidden); claiming its device brings it back.
+ALTER TABLE clips ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ;

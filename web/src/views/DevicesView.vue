@@ -49,7 +49,7 @@
         <div class="dev-foot">
           <code class="mono muted">{{ c.device.topic }}</code>
           <div class="foot-btns">
-            <button v-if="!c.status.online && !c.device.live" type="button" class="ui-btn" @click="removeClip(c.device)">移除</button>
+            <button v-if="c.device.live || !c.status.online" type="button" class="ui-btn" @click="removeClip(c.device)">移除</button>
             <router-link :to="`/clips/${c.device.id}`" class="ui-btn">詳細資料</router-link>
           </div>
         </div>
@@ -142,8 +142,11 @@ const firmware = useFirmware();
 const fwDialog = ref<InstanceType<typeof FirmwareDialog>>();
 const MIN = 60000;
 
-function removeClip(device: { id: string; name: string }) {
-  if (window.confirm(`移除示範的${device.name}？它的示範晾衣紀錄也會一起刪除，重設示範資料後會回來。`)) void mock.removeDevice(device.id);
+function removeClip(device: { id: string; name: string; live: boolean }) {
+  const text = device.live
+    ? `從帳號移除「${device.name}」？以前的晾衣紀錄和感測資料會保留，掃描衣夾上的 QR code 就會回來。`
+    : `移除示範的${device.name}？它的示範晾衣紀錄也會一起刪除，重設示範資料後會回來。`;
+  if (window.confirm(text)) void mock.removeDevice(device.id);
 }
 
 const clips = computed(() => mock.devices.value.map((device) => {

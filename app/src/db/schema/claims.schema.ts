@@ -23,5 +23,8 @@ export async function ensureClaimsSchema(): Promise<void> {
       first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )`;
+  // A removed real clip keeps its device id, readings and sessions (only hidden): its device is
+  // unclaimed again and scanning its QR brings the clip back.
+  await sql`ALTER TABLE clips ADD COLUMN IF NOT EXISTS removed_at TIMESTAMPTZ`;
   schemaReady.claims = true;
 }

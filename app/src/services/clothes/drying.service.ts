@@ -104,7 +104,10 @@ export async function deleteClip(id: string) {
   await withDrying(async (tx) => {
     const current = await clips.lockClip(tx, id);
     if (!current) throw new HttpError(404, '找不到這支衣夾');
-    if (!current.is_demo) throw new HttpError(400, '實際的衣夾不能移除');
+    if (!current.is_demo) {
+      if (!await clips.removeRealClip(tx, id)) throw new HttpError(409, '這支衣夾正在晾衣，先結束這次晾衣再移除');
+      return;
+    }
     await clips.deleteDemoClip(tx, id);
   });
   announceDryingChange('clip', 'delete', id);
