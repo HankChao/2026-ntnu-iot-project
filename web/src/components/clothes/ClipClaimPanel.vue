@@ -10,14 +10,14 @@
         <button type="submit" class="ui-btn" :disabled="!typedId.trim()">產生 QR code</button>
       </form>
       <p class="hint">衣夾編號是 ESP32 的 Wi-Fi MAC（12 位英數字），開機時序列埠會印出；連上伺服器後也會列在下面。</p>
-      <p v-if="error" class="ui-note ui-note--error" role="alert">{{ error }}</p>
+      <p v-if="error || listError" class="ui-note ui-note--error" role="alert">{{ error || listError }}</p>
 
       <div v-if="unclaimed.length" class="list">
         <span class="label">已連上、還沒新增的衣夾</span>
         <div v-for="d in unclaimed" :key="d.device_id" class="item">
           <span class="item-text"><b class="mono">{{ d.device_id }}</b><small>最後回報 {{ agoText(Date.now() - Date.parse(d.last_seen_at)) }}</small></span>
           <button type="button" class="ui-btn" @click="show(d.device_id)">QR code</button>
-          <button type="button" class="ui-btn ui-btn--primary" @click="addNow(d.device_id)">新增</button>
+          <button type="button" class="ui-btn ui-btn--primary" @click="addFound(d.device_id)">新增</button>
         </div>
       </div>
       <p v-else-if="loaded" class="hint">目前沒有等待新增的衣夾。</p>
@@ -47,19 +47,16 @@
 
 <script setup lang="ts">
 // Devices page: clips that reported but are not added yet, and the QR sticker of any clip id.
-// The list follows /ws drying_changed (a new device is announced on its first message).
-import { onMounted, onUnmounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+// The list is shared with the overview (composables/useUnclaimed.ts).
+import { ref } from 'vue';
 import { ApiError } from '../../api';
-import { claimsApi, type UnclaimedDevice } from '../../api/claims.api';
-import { subscribe } from '../../realtime/wsClient';
+import { claimsApi } from '../../api/claims.api';
+import { useUnclaimed } from '../../composables/useUnclaimed';
 import { agoText } from '../../utils/format';
 import { claimUrl, codeText, printSticker, qrSvg } from '../../utils/claimQr';
 
-const router = useRouter();
 const origin = window.location.origin;
-const unclaimed = ref<UnclaimedDevice[]>([]);
-const loaded = ref(false);
+const { unclaimed, loaded, error: listError, addFound } = useUnclaimed();
 const error = ref('');
 const typedId = ref('');
 const dialog = ref<HTMLDialogElement>();
@@ -67,14 +64,6 @@ const qr = ref<{ deviceId: string; code: string; svg: string } | null>(null);
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
-async function load() {
-  try {
-    unclaimed.value = (await claimsApi.unclaimed()).unclaimed;
-    loaded.value = true;
-  } catch (e) {
-    error.value = message(e, '無法讀取待新增的衣夾');
-  }
-}
 async function codeFor(id: string) {
   const deviceId = id.trim().toUpperCase().replace(/[:-]/g, '');
   return claimsApi.code(deviceId);
@@ -89,14 +78,6 @@ async function show(id: string) {
     error.value = message(e, '無法產生 QR code');
   }
 }
-async function addNow(id: string) {
-  try {
-    const { device_id, code } = await codeFor(id);
-    void router.push({ path: '/claim', query: { d: device_id, c: code } });
-  } catch (e) {
-    error.value = message(e, '無法新增這支衣夾');
-  }
-}
 function print() {
   if (qr.value && !printSticker(qr.value.deviceId, qr.value.code)) error.value = '瀏覽器擋住了列印視窗，請允許彈出視窗後再試';
 }
@@ -104,12 +85,6 @@ function onBackdrop(event: MouseEvent) {
   if (event.target instanceof HTMLDialogElement) event.target.close();
 }
 
-let stop: (() => void) | undefined;
-onMounted(() => {
-  void load();
-  stop = subscribe('drying_changed', (m) => { if (m.entity === 'clip') void load(); });
-});
-onUnmounted(() => stop?.());
 </script>
 
 <style scoped>

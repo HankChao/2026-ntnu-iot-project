@@ -4,7 +4,10 @@
       <div class="hero-inner">
         <div class="page-head">
           <h1>{{ items.length ? `晾衣中 · ${items.length} 件` : pendingHangs.length ? '確認中' : '今天的晾衣狀況' }}</h1>
-          <router-link v-if="items.length" to="/start" class="ui-btn ui-btn--primary">新增晾衣事件</router-link>
+          <div class="head-btns">
+            <router-link to="/claim" class="ui-btn">＋ 新增衣夾</router-link>
+            <router-link v-if="items.length" to="/start" class="ui-btn ui-btn--primary">新增晾衣事件</router-link>
+          </div>
         </div>
         <p v-if="mock.actionError.value || mock.loadError.value" class="ui-note ui-note--error" role="alert">{{ mock.actionError.value || mock.loadError.value }}</p>
 
@@ -75,8 +78,8 @@
               </div>
               <WeatherNow :now="mock.now.value" :eta="cur.dryTime" :forecast="false" />
               <div role="status" aria-live="polite" class="alert-slot">
-                <component :is="alerts[0].notice ? 'button' : 'div'" v-if="alerts.length" :type="alerts[0].notice ? 'button' : undefined"
-                  class="alert" :class="{ 'alert--notice': alerts[0].notice }" @click="alerts[0].notice && openNotice(alerts[0].notice)">
+                <component :is="alerts[0].open ? 'button' : 'div'" v-if="alerts.length" :type="alerts[0].open ? 'button' : undefined"
+                  class="alert" :class="{ 'alert--notice': alerts[0].open }" @click="alerts[0].open?.()">
                   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z" :stroke="palette.wa" stroke-width="2" stroke-linejoin="round" /><path d="M12 10v5M12 18h.01" :stroke="palette.wa" stroke-width="2" stroke-linecap="round" /></svg>
                   <span class="alert-text">{{ alerts[0].msg }}<strong class="wa-tx">{{ alerts[0].action }}</strong><span v-if="alerts.length > 1" class="more">（另有 {{ alerts.length - 1 }} 則提醒）</span></span>
                 </component>
@@ -126,10 +129,10 @@
             </div>
             <WeatherNow :now="mock.now.value" show-problem />
             <!-- Drying notices (e.g. a record that ended by itself) also show while nothing is drying. -->
-            <div v-if="noticeAlerts.length" role="status" aria-live="polite" class="alert-slot">
-              <button type="button" class="alert alert--notice" @click="openNotice(noticeAlerts[0].notice)">
+            <div v-if="idleAlerts.length" role="status" aria-live="polite" class="alert-slot">
+              <button type="button" class="alert alert--notice" @click="idleAlerts[0].open()">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z" :stroke="palette.wa" stroke-width="2" stroke-linejoin="round" /><path d="M12 10v5M12 18h.01" :stroke="palette.wa" stroke-width="2" stroke-linecap="round" /></svg>
-                <span class="alert-text">{{ noticeAlerts[0].msg }}<strong class="wa-tx">{{ noticeAlerts[0].action }}</strong><span v-if="noticeAlerts.length > 1" class="more">（另有 {{ noticeAlerts.length - 1 }} 則提醒）</span></span>
+                <span class="alert-text">{{ idleAlerts[0].msg }}<strong class="wa-tx">{{ idleAlerts[0].action }}</strong><span v-if="idleAlerts.length > 1" class="more">（另有 {{ idleAlerts.length - 1 }} 則提醒）</span></span>
               </button>
             </div>
           </div>
@@ -248,6 +251,7 @@ import AirboxSelect from '../components/clothes/AirboxSelect.vue';
 import { SHAPES, UNASSIGNED_GARMENT } from '../constants/garments';
 import { useTheme } from '../composables/useTheme';
 import { dryingState } from '../composables/useDrying';
+import { useUnclaimed } from '../composables/useUnclaimed';
 import { useClothesLive } from '../composables/useClothesData';
 import { dryAt, moistureAt, moistureCurve, useClothesMock } from '../composables/useClothesMock';
 import { liveView } from '../composables/usePrediction';
@@ -380,7 +384,13 @@ const realNote = computed(() => settings.prediction_enabled
 
 // Drying notices (useNotices.ts) come first; a click opens what they are about and marks them read.
 const { notices, markRead } = useNotices();
-const noticeAlerts = computed(() => notices.value.map((n) => ({ ...noticeText(n), notice: n })));
+const noticeAlerts = computed(() => notices.value.map((n) => ({ ...noticeText(n), open: () => openNotice(n) })));
+// A clip that connected but has not been added yet: one tap opens /claim (like a smart home app's 發現新裝置).
+const { unclaimed, addFound } = useUnclaimed();
+const unclaimedAlerts = computed(() => unclaimed.value.map((d) => ({
+  msg: `發現新的衣夾（${d.device_id}），`, action: '按這裡新增', open: () => void addFound(d.device_id),
+})));
+const idleAlerts = computed(() => [...unclaimedAlerts.value, ...noticeAlerts.value]);
 function openNotice(n: Notice) {
   void markRead(n.id);
   void router.push(noticeLink(n));
@@ -388,7 +398,7 @@ function openNotice(n: Notice) {
 const alerts = computed(() => {
   const c = cur.value;
   if (!c) return [];
-  const out: { msg: string; action: string; notice?: Notice }[] = [...noticeAlerts.value];
+  const out: { msg: string; action: string; open?: () => void }[] = [...unclaimedAlerts.value, ...noticeAlerts.value];
   for (const h of pendingHangs.value) out.push({ msg: `${h.name} 偵測到掛上衣服，`, action: '確認中，40 分鐘內會自動開始晾衣' });
   // The weather is demo data, so it only warns about demo sessions.
   const w = c.session.demo ? demoWeather.value : null;
@@ -437,6 +447,7 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .hero { background: var(--sf); border-bottom: 1px solid var(--bd); }
 .hero-inner { max-width: 1320px; margin: 0 auto; padding: 36px 24px 24px; display: flex; flex-direction: column; gap: 24px; }
 .hero h1 { font-size: 1.75rem; }
+.head-btns { display: flex; flex-wrap: wrap; gap: 10px; }
 .stage { display: flex; flex-wrap: wrap; align-items: center; gap: 40px 64px; min-height: 620px; }
 .carousel { flex: 1 1 520px; min-width: 0; position: relative; }
 /* Scales with the garment (60 of its 370 units) so the line always runs through the hanger hook. */
