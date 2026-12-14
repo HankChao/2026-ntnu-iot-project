@@ -144,6 +144,15 @@ export async function updateClipRow(tx: Sql, id: string, next: ClipSettings) {
   return rows[0];
 }
 
+// A manual start on a clip in 確認中: returns its hang time and clears it (auto_last_event_at = now,
+// as after an automatic start, so the detection does not treat the same hang again).
+export async function takePendingHang(tx: Sql, id: string, now: Date): Promise<Date | null> {
+  const rows = await tx`SELECT pending_hang_at FROM clips WHERE id = ${id}::uuid AND pending_hang_at IS NOT NULL FOR UPDATE`;
+  if (!rows.length) return null;
+  await tx`UPDATE clips SET pending_hang_at = NULL, auto_last_event_at = ${now} WHERE id = ${id}::uuid`;
+  return new Date(rows[0].pending_hang_at);
+}
+
 // Removes a real clip from the account: hidden from the lists, its device unclaimed again (its next
 // message lists it), readings, sessions and calibrations kept for scanning it back. Returns false
 // while it is drying. Queued firmware updates are cancelled.

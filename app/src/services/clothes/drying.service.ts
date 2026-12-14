@@ -191,7 +191,13 @@ export async function startSession(body: StartBody, now: Date) {
       const predicted = await predictFor(tx, garment.id, garment.material);
       // A demo session always has a seed for its simulated curves; it may start in the past.
       const seed = clipIsDemo ? body.demo?.seed ?? Math.floor(Math.random() * 2147483647) : null;
-      const startedAt = new Date(now.getTime() - (body.demo?.elapsed_min ?? 0) * MIN);
+      let startedAt = new Date(now.getTime() - (body.demo?.elapsed_min ?? 0) * MIN);
+      // A real clip in 確認中 (a hang not confirmed yet): the garment chosen now is the one hung, so
+      // the session starts at the hang, like the automatic start would, and the hang is settled.
+      if (!clipIsDemo) {
+        const hang = await clips.takePendingHang(tx, body.clip_id, now);
+        if (hang && hang < startedAt) startedAt = hang;
+      }
       return sessions.insertSession(tx, {
         clip_id: body.clip_id, garment_id: garment.id, started_at: startedAt, predicted_min: predicted, is_demo: clipIsDemo, demo_seed: seed,
       });

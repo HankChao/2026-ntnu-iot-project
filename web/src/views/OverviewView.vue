@@ -113,7 +113,8 @@
             <!-- A hang the clip saw in its first 40 minutes (clips.pending_hang_at): recording, not a session yet. -->
             <div v-if="pendingHangs.length" class="idle-intro">
               <h2 class="idle-title">偵測到掛上衣服，確認中</h2>
-              <p class="muted-2">{{ pendingHangs[0].name }} 從 {{ clock(pendingHangs[0].pendingHangAt!) }} 開始記錄。前 40 分鐘在確認是不是濕衣服，確認後會自動開始晾衣，再選擇是哪件衣物就好（不選也可以）。</p>
+              <p class="muted-2">{{ pendingHangs[0].name }} 從 {{ clock(pendingHangs[0].pendingHangAt!) }} 開始記錄。前 40 分鐘在確認是不是濕衣服，確認後會自動開始晾衣；知道是哪件衣物的話，現在選好就直接開始（從 {{ clock(pendingHangs[0].pendingHangAt!) }} 算起）。</p>
+              <router-link :to="{ path: '/start', query: { clip: pendingHangs[0].id } }" class="ui-btn ui-btn--primary ui-btn--lg">選擇衣物並開始</router-link>
             </div>
             <div v-else class="idle-intro">
               <h2 class="idle-title">目前沒有在晾的衣服</h2>

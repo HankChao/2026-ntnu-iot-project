@@ -29,14 +29,20 @@
           <button type="button" class="ui-btn ui-btn--ghost" aria-label="關閉" @click="dialog?.close()">✕</button>
         </div>
         <!-- eslint-disable-next-line vue/no-v-html -- generated locally from the id and code -->
-        <div class="qr" v-html="qr.svg"></div>
+        <div class="qr" v-html="qrSvgOf(qr)"></div>
         <dl class="facts">
           <div><dt>衣夾編號</dt><dd class="mono">{{ qr.deviceId }}</dd></div>
           <div><dt>認領碼</dt><dd class="mono">{{ codeText(qr.code) }}</dd></div>
         </dl>
-        <p class="hint">用手機相機掃描就會打開這個網站的新增頁（{{ origin }}）。貼紙會連到印出它的網址，請從大家平常開的網址列印。</p>
+        <label class="origin">
+          <span>QR 連到的網址</span>
+          <input v-model="origin" class="ui-input mono" placeholder="http://10.152.16.78:8088" autocomplete="off" @change="saveOrigin" />
+        </label>
+        <p v-if="!validOrigin(origin)" class="ui-note ui-note--error" role="alert">網址要像 http://192.168.1.10:8088</p>
+        <p v-else-if="isLocal" class="ui-note" role="status">localhost 只有這台電腦打得開，手機掃不到：改成電腦在區網的 IP（例如 http://10.152.16.78:8088）。</p>
+        <p class="hint">手機要能打開這個網址（同一個 Wi-Fi，電腦防火牆放行），掃描就會打開新增頁。</p>
         <div class="btns">
-          <button type="button" class="ui-btn ui-btn--primary" @click="print">列印貼紙</button>
+          <button type="button" class="ui-btn ui-btn--primary" :disabled="!validOrigin(origin)" @click="print">列印貼紙</button>
           <button type="button" class="ui-btn ui-btn--ghost" @click="dialog?.close()">關閉</button>
         </div>
       </div>
@@ -47,19 +53,24 @@
 <script setup lang="ts">
 // Devices page: clips that reported but are not added yet, and the QR sticker of any clip id.
 // The list is shared with the overview (composables/useUnclaimed.ts).
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ApiError } from '../../api';
 import { claimsApi } from '../../api/claims.api';
 import { useUnclaimed } from '../../composables/useUnclaimed';
 import { agoText } from '../../utils/format';
-import { claimUrl, codeText, printSticker, qrSvg } from '../../utils/claimQr';
+import { claimUrl, codeText, printSticker, qrSvg, setStickerOrigin, stickerOrigin, validOrigin } from '../../utils/claimQr';
 
-const origin = window.location.origin;
+const origin = ref(stickerOrigin());
+const isLocal = computed(() => /^https?:\/\/(localhost|127\.|\[::1\])/i.test(origin.value.trim()));
+function saveOrigin() { if (validOrigin(origin.value)) setStickerOrigin(origin.value); }
 const { unclaimed, loaded, error: listError } = useUnclaimed();
 const error = ref('');
 const typedId = ref('');
 const dialog = ref<HTMLDialogElement>();
-const qr = ref<{ deviceId: string; code: string; svg: string } | null>(null);
+const qr = ref<{ deviceId: string; code: string } | null>(null);
+// Redrawn as the address is edited; a bad address keeps the page's own.
+const qrSvgOf = (q: { deviceId: string; code: string }) =>
+  qrSvg(claimUrl(q.deviceId, q.code, validOrigin(origin.value) ? origin.value.trim().replace(/\/+$/, '') : window.location.origin));
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
@@ -71,14 +82,15 @@ async function show(id: string) {
   error.value = '';
   try {
     const { device_id, code } = await codeFor(id);
-    qr.value = { deviceId: device_id, code, svg: qrSvg(claimUrl(device_id, code)) };
+    qr.value = { deviceId: device_id, code };
     dialog.value?.showModal();
   } catch (e) {
     error.value = message(e, '無法產生 QR code');
   }
 }
 function print() {
-  if (qr.value && !printSticker(qr.value.deviceId, qr.value.code)) error.value = '瀏覽器擋住了列印視窗，請允許彈出視窗後再試';
+  saveOrigin();
+  if (qr.value && !printSticker(qr.value.deviceId, qr.value.code, origin.value.trim().replace(/\/+$/, ''))) error.value = '瀏覽器擋住了列印視窗，請允許彈出視窗後再試';
 }
 function onBackdrop(event: MouseEvent) {
   if (event.target instanceof HTMLDialogElement) event.target.close();
@@ -108,6 +120,7 @@ function onBackdrop(event: MouseEvent) {
 .qr-head h2 { font-size: 1.375rem; }
 .qr { align-self: center; width: min(240px, 70vw); padding: 12px; border-radius: 12px; background: #fff; }
 .qr :deep(svg) { display: block; width: 100%; height: auto; }
+.origin { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; color: var(--mu); }
 .facts { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .facts div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 14px; border-radius: 12px; background: var(--sf2); }
 .facts dt { color: var(--mu); }
