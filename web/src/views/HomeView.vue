@@ -80,7 +80,7 @@
 //   just hung (確認中, clips.pending_hang_at) → recording has started, a drying time and range from past records;
 //   drying → when it will be dry, and a warning only when the rain comes before that;
 //   dry → 可以收了.
-// Rain counts wherever the clothes hang. Developer pages (manual start, records, charts) are in 開發者模式.
+// Rain counts wherever the clothes hang. All signed-in users have full navigation.
 import { computed, ref, watch } from 'vue';
 import HomeSky, { type SkyWeather } from '../components/home/HomeSky.vue';
 import DryBlocks from '../components/home/DryBlocks.vue';
@@ -92,7 +92,6 @@ import { dryingState } from '../composables/useDrying';
 import { liveView } from '../composables/usePrediction';
 import { useSettings } from '../composables/useSettings';
 import { useWeatherNow } from '../composables/useWeatherNow';
-import { useDevMode } from '../composables/useDevMode';
 import { observedCategory } from '../utils/weatherIcon';
 import { clock } from '../utils/format';
 import {
@@ -102,8 +101,7 @@ import {
 const MIN = 60_000;
 const mock = useClothesMock();
 const { settings } = useSettings();
-// Demo clips and sessions only show in 開發者模式.
-const { devMode } = useDevMode();
+// Demo clips and sessions follow the shared server setting.
 const now = computed(() => mock.now.value);
 
 // ----- weather (the same as the overview's, composables/useWeatherNow.ts)
@@ -153,7 +151,7 @@ const cards = computed<Card[]>(() => {
     out.push({ kind: 'confirm', key: `hang-${c.id}`, demo: false,
       rough: r && { low: c.pendingHangAt + r.low * MIN, mid: c.pendingHangAt + r.mid * MIN, high: c.pendingHangAt + r.high * MIN } });
   }
-  const sessions = mock.state.sessions.filter((s) => devMode.value || !s.demo).sort((a, b) => Number(a.demo) - Number(b.demo) || a.startedAt - b.startedAt);
+  const sessions = [...mock.state.sessions].sort((a, b) => Number(a.demo) - Number(b.demo) || a.startedAt - b.startedAt);
   for (const s of sessions) {
     const v = liveView(s, t, settings.prediction_enabled);
     if (v.done) {

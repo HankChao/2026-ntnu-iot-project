@@ -1,13 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { checkSession, useAuth } from '../composables/useAuth';
-import { OPEN_ROUTES, useDevMode } from '../composables/useDevMode';
 
 // Every page is its own chunk, loaded when first visited (Chart.js only comes with the pages that draw charts).
 const routes = [
   { path: '/login', name: 'Login', component: () => import('../views/LoginView.vue'), meta: { public: true } },
-  // 首頁＝總覽（所有人）；總覽連到的頁面也開放，其他頁面要開啟開發者模式（useDevMode.ts）
+  // 登入後預設顯示完整功能，權限由伺服器的帳號角色控管。
   { path: '/', name: 'Home', component: () => import('../views/OverviewView.vue') },
-  // 簡易版首頁（#40），開發者模式才看得到
+  // 保留簡易版首頁（#40）
   { path: '/simple', name: 'Simple', component: () => import('../views/HomeView.vue') },
   { path: '/start', name: 'StartFlow', component: () => import('../views/StartFlowView.vue') },
   { path: '/devices', name: 'Devices', component: () => import('../views/DevicesView.vue') },
@@ -23,9 +22,12 @@ const routes = [
   { path: '/devices/:id', name: 'DeviceDetail', component: () => import('../views/DeviceDetailView.vue') },
   { path: '/history', name: 'History', component: () => import('../views/HistoryView.vue') },
   { path: '/settings', name: 'Settings', component: () => import('../views/SettingsView.vue') },
+  { path: '/training-candidates', name: 'TrainingCandidates', component: () => import('../views/TrainingCandidatesView.vue') },
   // 舊網址
   { path: '/air', redirect: '/devices' },
   { path: '/overview', redirect: '/' },
+  // Stable destination accepted by the Android notification allowlist.
+  { path: '/clothes', redirect: '/' },
 ];
 
 export const router = createRouter({
@@ -42,6 +44,5 @@ router.beforeEach(async (to) => {
     return true;
   }
   if (!authenticated.value) return { name: 'Login', query: { redirect: to.fullPath } };
-  if (!useDevMode().devMode.value && !OPEN_ROUTES.has(String(to.name))) return { name: 'Home' };
   return true;
 });
