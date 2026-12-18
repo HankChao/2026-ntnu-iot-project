@@ -54,7 +54,7 @@ export async function claimDevice(deviceId: string, name: string | null): Promis
       return { ...row, created: true };
     }
     const placeholder = (await tx`
-      SELECT id, name FROM clips WHERE NOT is_demo AND device_id IS NULL ORDER BY created_at, id LIMIT 1 FOR UPDATE`)[0];
+      SELECT id, name FROM clips WHERE NOT is_demo AND device_id IS NULL AND removed_at IS NULL ORDER BY created_at, id LIMIT 1 FOR UPDATE`)[0];
     let row: { id: string; name: string };
     if (placeholder) {
       row = (await tx`UPDATE clips SET device_id = ${deviceId}, name = ${name ?? placeholder.name}, updated_at = now()
@@ -118,12 +118,12 @@ export async function readingsById(ids: string[]): Promise<LastReading[]> {
 
 // ===== One clip (inside a transaction) =====
 export async function lockClip(tx: Sql, id: string) {
-  const rows = await tx`SELECT name, airbox_id, predict_method, clip_weight_g, is_demo FROM clips WHERE id = ${id}::uuid FOR UPDATE`;
+  const rows = await tx`SELECT name, airbox_id, predict_method, clip_weight_g, is_demo FROM clips WHERE id = ${id}::uuid AND removed_at IS NULL FOR UPDATE`;
   return (rows[0] ?? null) as ClipSettings & { is_demo: boolean } | null;
 }
 
 export async function clipIsDemo(tx: Sql, id: string): Promise<boolean | null> {
-  const rows = await tx`SELECT is_demo FROM clips WHERE id = ${id}::uuid`;
+  const rows = await tx`SELECT is_demo FROM clips WHERE id = ${id}::uuid AND removed_at IS NULL`;
   return rows.length ? rows[0].is_demo : null;
 }
 
@@ -155,8 +155,9 @@ export async function takePendingHang(tx: Sql, id: string, now: Date): Promise<D
 
 // Removes a real clip from the account: hidden from the lists, its device unclaimed again (its next
 // message lists it), readings, sessions and calibrations kept for scanning it back. Returns false
-// while it is drying. Queued firmware updates are cancelled.
-export async function removeRealClip(tx: Sql, id: string): Promise<boolean> {
+// while it is drying, else the device id (call forgetDevice with it once the transaction committed).
+// Queued firmware updates are cancelled.
+export async function removeRealClip(tx: Sql, id: string): Promise<{ deviceId: string | null } | false> {
   if ((await tx`SELECT 1 FROM drying_sessions WHERE clip_id = ${id}::uuid AND ended_at IS NULL`).length) return false;
   const rows = await tx`UPDATE clips SET removed_at = now(), pending_hang_at = NULL, updated_at = now()
     WHERE id = ${id}::uuid RETURNING device_id`;
@@ -165,7 +166,13 @@ export async function removeRealClip(tx: Sql, id: string): Promise<boolean> {
   }
   const deviceId: string | null = rows[0]?.device_id ?? null;
   if (deviceId) knownDevices.delete(deviceId);
-  return true;
+  return { deviceId };
+}
+
+// Drops a removed clip's device from the cache after the removal committed: a reading that came in
+// while it was being removed may have cached the clip again.
+export function forgetDevice(deviceId: string | null) {
+  if (deviceId) knownDevices.delete(deviceId);
 }
 
 // A demo clip and its demo sessions.

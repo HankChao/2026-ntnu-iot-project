@@ -152,10 +152,16 @@ const clip = computed(() => clipId.value ? mock.clipById(clipId.value) : undefin
 // From 確認中 on the overview (/start?clip=…): that clip is chosen, go straight to the garment.
 const askedClip = typeof route.query.clip === 'string' ? route.query.clip : null;
 if (askedClip) {
-  const stopAsk = watch(clipOptions, (options) => {
-    if (!options.some((o) => o.device.id === askedClip)) return;
-    clipId.value = askedClip; step.value = 2; stopAsk();
-  }, { immediate: true });
+  // Once, as soon as the clip is in the list (it may still be loading); later list updates leave
+  // the chosen clip and step alone.
+  const pick = (options: typeof clipOptions.value) => {
+    if (!options.some((o) => o.device.id === askedClip)) return false;
+    clipId.value = askedClip; step.value = 2;
+    return true;
+  };
+  if (!pick(clipOptions.value)) {
+    const stop = watch(clipOptions, (options) => { if (pick(options)) stop(); });
+  }
 }
 
 // A real clip only takes real garments and a demo clip only demo ones (the server enforces it too).

@@ -4,7 +4,7 @@
 // Until it is added, a clip that reports is only listed as unclaimed and its readings are dropped.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import * as repo from '../../db/repositories/clips.repo';
-import { HttpError, mapConstraint } from '../../lib/errors';
+import { HttpError, mapConstraint, sqlState } from '../../lib/errors';
 import { checkKeys, isObject } from '../../lib/validation';
 import { globalEventBus } from '../../lib/event-bus';
 import { isDeviceId } from './topics';
@@ -76,10 +76,18 @@ export async function claim(input: { deviceId: string; code: string; name: strin
   const existing = await repo.clipOfDevice(input.deviceId);
   if (existing) throw new HttpError(409, `這支衣夾已經新增過了（${existing.name}）`);
   let result;
-  try {
-    result = await repo.claimDevice(input.deviceId, input.name);
-  } catch (error) {
-    mapConstraint(error, '這個名稱已經有其他衣夾在用');
+  // Two clips added at once can pick the same 衣夾-NN: try the next free one. A name the user typed
+  // is reported instead, and the same clip added twice at once is "already added".
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      result = await repo.claimDevice(input.deviceId, input.name);
+      break;
+    } catch (error) {
+      const again = await repo.clipOfDevice(input.deviceId);
+      if (again) throw new HttpError(409, `這支衣夾已經新增過了（${again.name}）`);
+      if (input.name === null && sqlState(error) === '23505' && attempt < 4) continue;
+      mapConstraint(error, '這個名稱已經有其他衣夾在用');
+    }
   }
   globalEventBus.emit('drying_changed', { entity: 'clip', action: 'create', id: result.id, timestamp: new Date().toISOString() });
   return { id: result.id, name: result.name };

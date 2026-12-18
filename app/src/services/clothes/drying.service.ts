@@ -29,6 +29,8 @@ export { MIXED_DEMO };
 export { REAL_CLIP_NAME } from '../../db/schema/drying.schema';
 
 const MIN = 60000;
+// A manual start on a clip in 確認中 counts from the hang only if it was seen this recently.
+const MAX_HANG_AGE_MIN = 180;
 const { withDrying } = clips;
 
 // Path ids that are not UUIDs cannot exist; answer 404 instead of letting PostgreSQL fail.
@@ -101,15 +103,18 @@ export async function updateClip(id: string, patch: ClipPatch) {
 // Only demo clips can be removed; their demo sessions go with them.
 export async function deleteClip(id: string) {
   checkId(id, '支衣夾');
-  await withDrying(async (tx) => {
+  const removed = await withDrying(async (tx) => {
     const current = await clips.lockClip(tx, id);
     if (!current) throw new HttpError(404, '找不到這支衣夾');
     if (!current.is_demo) {
-      if (!await clips.removeRealClip(tx, id)) throw new HttpError(409, '這支衣夾正在晾衣，先結束這次晾衣再移除');
-      return;
+      const real = await clips.removeRealClip(tx, id);
+      if (!real) throw new HttpError(409, '這支衣夾正在晾衣，先結束這次晾衣再移除');
+      return real;
     }
     await clips.deleteDemoClip(tx, id);
+    return null;
   });
+  if (removed) clips.forgetDevice(removed.deviceId);
   announceDryingChange('clip', 'delete', id);
 }
 
@@ -196,7 +201,8 @@ export async function startSession(body: StartBody, now: Date) {
       // the session starts at the hang, like the automatic start would, and the hang is settled.
       if (!clipIsDemo) {
         const hang = await clips.takePendingHang(tx, body.clip_id, now);
-        if (hang && hang < startedAt) startedAt = hang;
+        // A hang from long ago (the clip went offline in 確認中) is not this garment's start.
+        if (hang && hang < startedAt && now.getTime() - hang.getTime() <= MAX_HANG_AGE_MIN * MIN) startedAt = hang;
       }
       return sessions.insertSession(tx, {
         clip_id: body.clip_id, garment_id: garment.id, started_at: startedAt, predicted_min: predicted, is_demo: clipIsDemo, demo_seed: seed,
