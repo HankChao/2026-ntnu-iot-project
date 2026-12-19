@@ -15,7 +15,7 @@
       <div class="stage">
         <div class="preview">
           <svg class="line" aria-hidden="true" width="100%" height="60" viewBox="0 0 100 60" preserveAspectRatio="none"><path d="M0,15 Q50,30 100,15" fill="none" :stroke="palette.tx2" stroke-width="2.5" vector-effect="non-scaling-stroke" /></svg>
-          <GarmentFigure uid="start" :garment="chosen" :moist="clip?.demo && chosen ? 100 - dryness : undefined"
+          <GarmentFigure uid="start" :rope="palette.tx2" :garment="chosen" :moist="clip?.demo && chosen ? 100 - dryness : undefined"
             :label="chosen ? `預覽：${chosen.name}` : '尚未選擇衣物'" />
           <p class="caption">{{ caption }}</p>
         </div>
@@ -250,7 +250,8 @@ async function start() {
 .stage { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 40px 64px; }
 .preview { flex: 1 1 460px; min-width: 0; position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px; container-type: inline-size; }
 /* A fifth of the garment width (60 of its 300 units), so the line always runs through the hanger hook. */
-.line { position: absolute; left: 0; top: 0; height: min(76px, 20cqw); }
+.line { position: absolute; left: 0; top: min(5.7px, 1.5cqw); height: min(76px, 20cqw); }  /* lowest point at ROPE_Y (27 of the garment's 300 wide) */
+.preview :deep(.garment) { position: relative; }  /* paints over the (positioned) line; GarmentFigure draws the piece through the hook */  /* behind; GarmentFigure (rope) draws it through the hook */
 .caption { color: var(--tx2); text-align: center; }
 .side { flex: 1 1 440px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .card { display: flex; flex-direction: column; gap: 16px; padding: 28px; border-radius: 20px; border: 1px solid var(--bd); background: var(--bg); }
