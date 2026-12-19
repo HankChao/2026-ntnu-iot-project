@@ -82,7 +82,7 @@ export function parseClipPatch(body: unknown): ClipPatch {
 // demo (demo clips only): the seed of the simulated curves, and how long ago to start the session so
 // that the garment is already as dry as the person chose (the page works that out from the seed).
 export interface DemoStart { seed: number; elapsed_min: number }
-// No garment at all = 未指定衣物 (real clips only), like a session the clip starts by itself.
+// No garment at all = 未指定衣物, like a session the clip starts by itself.
 export type StartBody = ({ clip_id: string } | { clip_id: string; garment_id: string } | { clip_id: string; garment: GarmentDraft }) & { demo?: DemoStart };
 export function parseStart(body: unknown): StartBody {
   if (!isObject(body)) throw new HttpError(400, '內容必須是 JSON 物件');

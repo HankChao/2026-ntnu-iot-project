@@ -198,7 +198,7 @@
           <button type="button" class="ui-btn ui-btn--ghost" aria-label="關閉" @click="swapDialog?.close()">✕</button>
         </div>
         <p v-if="mock.actionError.value" class="ui-note ui-note--error" role="alert">{{ mock.actionError.value }}</p>
-        <p v-if="cur.unassigned" class="muted-2">衣夾偵測到掛上濕衣服，自動開始了這次晾衣。選擇晾的是哪件衣物，就會加上預計乾燥時間；開始時間和感測資料都會保留。</p>
+        <p v-if="cur.unassigned" class="muted-2">這次晾衣還沒指定衣物。選擇晾的是哪件衣物，就會依這件衣物更新預計乾燥時間；開始時間和感測資料都會保留。</p>
         <p v-else class="muted-2">這次晾的不是「{{ cur.garment.name }}」？選擇正確的衣物。開始時間和感測資料會保留，預測會依新衣物重新計算，兩件衣物的設定都不會被改動。</p>
         <div class="library">
           <button v-for="g in swapChoices" :key="g.id" type="button" class="lib-item"
