@@ -1,5 +1,6 @@
 <template>
-  <svg class="sky" viewBox="0 0 390 300" preserveAspectRatio="xMidYMid slice" role="img" :aria-label="label">
+  <svg class="sky" :class="{ 'sky--bg': backdrop }" viewBox="0 0 390 300" :preserveAspectRatio="backdrop ? 'xMidYMin slice' : 'xMidYMid slice'"
+    :role="backdrop ? undefined : 'img'" :aria-label="backdrop ? undefined : label" :aria-hidden="backdrop ? 'true' : undefined">
     <defs>
       <linearGradient :id="`sky-${uid}`" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" :stop-color="colors.top" />
@@ -11,8 +12,8 @@
     <!-- sun, or the moon and stars at night (hidden by rain) -->
     <template v-if="weather !== 'rain'">
       <template v-if="part !== 'night'">
-        <circle :cx="SUN[part].x" :cy="SUN[part].y" r="40" :fill="SUN[part].color" fill-opacity="0.25" />
-        <circle :cx="SUN[part].x" :cy="SUN[part].y" r="26" :fill="SUN[part].color" />
+        <circle :cx="sun.x" :cy="sun.y" r="40" :fill="sun.color" fill-opacity="0.25" />
+        <circle :cx="sun.x" :cy="sun.y" r="26" :fill="sun.color" />
       </template>
       <template v-else>
         <circle cx="322" cy="40" r="20" fill="#F4EBC8" />
@@ -33,7 +34,8 @@
         class="drop" :style="{ animationDuration: `${d.dur}s`, animationDelay: `${d.delay}s` }" />
     </g>
 
-    <!-- the clothesline -->
+    <!-- the clothesline (not in the backdrop: the page draws its own) -->
+    <template v-if="!backdrop">
     <rect x="0" y="270" width="390" height="30" :fill="colors.grass" />
     <line x1="20" y1="82" x2="20" y2="270" stroke="#6B7F8E" stroke-width="5" />
     <line x1="370" y1="82" x2="370" y2="270" stroke="#6B7F8E" stroke-width="5" />
@@ -81,6 +83,7 @@
         </template>
       </g>
     </g>
+    </template>
   </svg>
 </template>
 
@@ -97,7 +100,9 @@ const props = withDefaults(defineProps<{
   dryness: number | null;
   showPercent?: boolean;
   uid?: string;
-}>(), { showPercent: true, uid: 'home' });
+  /** Only the sky (sun or moon, clouds, rain) to sit behind a page; no clothesline or shirt. */
+  backdrop?: boolean;
+}>(), { showPercent: true, uid: 'home', backdrop: false });
 
 const SKY: Record<DayPart, { top: string; bottom: string; grass: string }> = {
   dawn: { top: '#9FB8D9', bottom: '#F7CDB4', grass: '#AFC79E' },
@@ -109,6 +114,13 @@ const SUN: Record<Exclude<DayPart, 'night'>, { x: number; y: number; color: stri
   dawn: { x: 70, y: 236, color: '#FFC48A' },
   day: { x: 326, y: 44, color: '#FFD27A' },
   dusk: { x: 320, y: 236, color: '#FF8A5C' },
+};
+// Behind a page the sun stays inside the top of the picture (a wide screen crops the bottom) and left of the
+// right-hand column, which covers the right.
+const SUN_BG: typeof SUN = {
+  dawn: { x: 120, y: 150, color: '#FFC48A' },
+  day: { x: 150, y: 48, color: '#FFD27A' },
+  dusk: { x: 130, y: 150, color: '#FF8A5C' },
 };
 const DROPS = Array.from({ length: 14 }, (_, i) => ({ x: 14 + i * 27 + (i % 3) * 6, dur: +(1.1 + (i % 4) * 0.15).toFixed(2), delay: +((i * 0.37) % 1.2).toFixed(2) }));
 const PEGS = [60, 110, 160, 230, 280, 330].map((x) => ({ x, y: Math.round(86 + 15 * (1 - ((x - 195) / 175) ** 2) - 4) }));
@@ -127,6 +139,7 @@ const colors = computed(() => {
     cloud: night ? '#46557A' : props.weather === 'rain' ? '#DDE3E9' : '#F4FAFE',
   };
 });
+const sun = computed(() => (props.backdrop ? SUN_BG : SUN)[props.part as Exclude<DayPart, 'night'>]);
 const shirt = computed(() => {
   const p = Math.max(0, Math.min(100, props.dryness ?? 0)), t = p / 100;
   const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
@@ -141,6 +154,7 @@ const label = computed(() => (props.dryness === null ? '空的曬衣繩' : `晾�
 
 <style scoped>
 .sky { display: block; width: 100%; height: auto; aspect-ratio: 390 / 300; }
+.sky--bg { position: absolute; inset: 0; height: 100%; aspect-ratio: auto; pointer-events: none; }
 .sway { animation: sway 6s ease-in-out infinite; }
 .drift { animation: drift 18s ease-in-out infinite; }
 .drift.slow { animation-duration: 24s; }

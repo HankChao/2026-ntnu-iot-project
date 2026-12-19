@@ -10,6 +10,7 @@
 
         <!-- ===== someone is drying ===== -->
         <div v-if="items.length && cur" class="stage">
+          <HomeSky class="hero-sky" backdrop :part="part" :weather="skyWeather" :dryness="null" uid="overview" />
           <div class="carousel">
             <div class="track-wrap">
               <svg class="line" aria-hidden="true" width="100%" height="60" viewBox="0 0 100 60" preserveAspectRatio="none"><path d="M0,15 Q50,30 100,15" fill="none" :stroke="palette.tx2" stroke-width="2.5" vector-effect="non-scaling-stroke" /></svg>
@@ -59,6 +60,7 @@
                   <span v-else class="big muted">無數據</span>
                 </div>
               </div>
+              <DryBlocks :percent="cur.dryness ?? 0" :label="cur.blockLabel" :right="cur.blockRemain" />
               <div class="actions">
                 <div ref="moreEl" class="more" :class="{ open: moreOpen }">
                   <button type="button" class="ui-btn more-btn" aria-haspopup="menu" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
@@ -71,9 +73,10 @@
                     <button type="button" role="menuitem" @click="boxDialog?.showModal()">更換空氣盒子</button>
                   </div>
                 </div>
+                <router-link :to="`/sessions/${cur.session.id}`" class="ui-btn">查看紀錄</router-link>
                 <button type="button" class="ui-btn ui-btn--primary" @click="panel = 'end'">結束晾衣</button>
               </div>
-              <WeatherNow :now="mock.now.value" :eta="cur.dryTime" :forecast="false" />
+              <WeatherNow :now="mock.now.value" :eta="cur.dryTime" :latest="cur.high" :forecast="false" />
               <div role="status" aria-live="polite" class="alert-slot">
                 <component :is="alerts[0].notice ? 'button' : 'div'" v-if="alerts.length" :type="alerts[0].notice ? 'button' : undefined"
                   class="alert" :class="{ 'alert--notice': alerts[0].notice }" @click="alerts[0].notice && openNotice(alerts[0].notice)">
@@ -100,6 +103,7 @@
 
         <!-- ===== nothing is drying (05) ===== -->
         <div v-else class="stage stage--idle">
+          <HomeSky class="hero-sky" backdrop :part="part" :weather="skyWeather" :dryness="null" uid="overview" />
           <div class="carousel">
             <div class="track-wrap">
               <svg class="line" aria-hidden="true" width="100%" height="60" viewBox="0 0 100 60" preserveAspectRatio="none"><path d="M0,15 Q50,30 100,15" fill="none" :stroke="palette.tx2" stroke-width="2.5" vector-effect="non-scaling-stroke" /></svg>
@@ -140,25 +144,6 @@
     </section>
 
     <div id="more" class="page">
-      <section v-if="cur" class="panel">
-        <div class="curve-head">
-          <h2 class="ellipsis" :title="cur.garment.name">乾燥曲線 · {{ cur.garment.name }}</h2>
-          <div class="legend" :style="{ visibility: cur.session.demo ? 'visible' : 'hidden' }" :aria-hidden="!cur.session.demo">
-            <span><i class="sw solid"></i>實測</span>
-            <span><i class="sw dash"></i>預測</span>
-            <span><i class="sw thr"></i>乾燥門檻</span>
-          </div>
-        </div>
-        <div v-if="cur.session.demo && cur.moist != null" class="curve-scroll">
-          <DryingCurve :started-at="cur.session.startedAt" :now="mock.now.value" :moist-now="cur.moist" :dry-time="cur.dryTime"
-            :moist-at="cur.session.demo ? moistureCurve(cur.session) : undefined" />
-        </div>
-        <div v-else class="no-curve">
-          <p>{{ curveNote }}</p>
-          <router-link :to="`/sessions/${cur.session.id}`" class="ui-btn">查看重量曲線與預測</router-link>
-        </div>
-      </section>
-
       <div class="lower">
         <section v-if="items.length" class="panel grow">
           <div class="row-head"><h2>晾衣中</h2><router-link to="/devices" class="ac-tx">全部設備</router-link></div>
@@ -179,7 +164,7 @@
         </section>
       </div>
 
-      <p v-if="mock.demoEnabled.value" class="demo-note">標了「示範」的衣物與晾衣是示範資料，剩餘水分、乾燥曲線與降雨時間為模擬；戶外溫濕度來自氣象署。實體衣夾的晾衣、衣物與紀錄是實際資料：{{ realNote }}空氣盒子溫濕度為實際資料。可在設定關閉示範資料。</p>
+      <p v-if="mock.demoEnabled.value" class="demo-note">標了「示範」的衣物與晾衣是示範資料，剩餘水分與降雨時間為模擬；戶外溫濕度來自氣象署。實體衣夾的晾衣、衣物與紀錄是實際資料：{{ realNote }}空氣盒子溫濕度為實際資料。可在設定關閉示範資料。</p>
       <p v-else class="demo-note">衣物與晾衣紀錄存在伺服器。{{ realNote }}空氣盒子與氣象署戶外溫濕度為實際資料；降雨預測尚未實作。</p>
     </div>
 
@@ -192,6 +177,7 @@
         <dl class="facts">
           <div><dt>預計乾燥時間</dt><dd class="num">{{ cur.dryText }}</dd></div>
           <div><dt>剩餘時間</dt><dd>{{ cur.remainText }}</dd></div>
+          <div v-if="cur.low != null && cur.high != null"><dt>最早／最晚</dt><dd class="num">{{ clock(cur.low) }} ～ {{ clock(cur.high) }}</dd></div>
           <div><dt>已晾時間</dt><dd>{{ cur.elapsedText }}</dd></div>
           <div><dt>開始晾衣時間</dt><dd class="num">{{ dayLabel(cur.session.startedAt, mock.now.value) }} {{ clock(cur.session.startedAt) }}</dd></div>
         </dl>
@@ -242,19 +228,23 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import GarmentFigure from '../components/clothes/GarmentFigure.vue';
-import DryingCurve from '../components/clothes/DryingCurve.vue';
 import DemoTag from '../components/clothes/DemoTag.vue';
 import AirboxSelect from '../components/clothes/AirboxSelect.vue';
 import { SHAPES, UNASSIGNED_GARMENT } from '../constants/garments';
 import { useTheme } from '../composables/useTheme';
 import { dryingState } from '../composables/useDrying';
 import { useClothesLive } from '../composables/useClothesData';
-import { dryAt, moistureAt, moistureCurve, useClothesMock } from '../composables/useClothesMock';
+import { dryAt, moistureAt, useClothesMock } from '../composables/useClothesMock';
 import { liveView } from '../composables/usePrediction';
 import { noticeLink, noticeText, useNotices, type Notice } from '../composables/useNotices';
 import type { Garment } from '../composables/useDrying';
 import { useSettings } from '../composables/useSettings';
 import WeatherNow from '../components/home/WeatherNow.vue';
+import HomeSky, { type SkyWeather } from '../components/home/HomeSky.vue';
+import DryBlocks from '../components/home/DryBlocks.vue';
+import { useWeatherNow } from '../composables/useWeatherNow';
+import { observedCategory } from '../utils/weatherIcon';
+import { dayPart, errorRatios, etaRange, roughMinutes } from '../utils/dryingDay';
 import { DAY_MS, clock, dayLabel, formatAir, minutesText, shortDuration } from '../utils/format';
 
 const { palette } = useTheme();
@@ -263,6 +253,31 @@ const mock = useClothesMock();
 const { weather: demoWeather, busyGarmentIds, dryCount, garmentById, clipById } = mock;
 const MIN = 60000;
 const { settings } = useSettings();
+
+// The sky behind the page follows the time of day and the weather (the same data as the weather card).
+const { outdoor, nowSlot, rainingNow } = useWeatherNow(computed(() => mock.now.value));
+const part = computed(() => dayPart(mock.now.value));
+const skyWeather = computed<SkyWeather>(() => {
+  if (rainingNow.value) return 'rain';
+  const c = observedCategory(outdoor.value?.weather, nowSlot.value);
+  return c === 'rain' || c === 'thunder' ? 'rain' : c === 'sunny' ? 'sun' : c ? 'cloud' : 'sun';
+});
+
+// How far past estimates were off, and how long past clothes took (same kind: real or demo), for the
+// earliest / latest range and for sessions without a garment (no estimate of their own).
+function ratiosFor(demo: boolean) {
+  return errorRatios(mock.state.records.filter((r) => r.demo === demo && r.outcome === 'dry' && r.actualMin != null && r.predictedMin != null)
+    .map((r) => ({ estimated: r.predictedMin!, actual: r.actualMin! })));
+}
+function roughFor(demo: boolean) {
+  return roughMinutes(mock.state.records.filter((r) => r.demo === demo && r.outcome === 'dry' && r.actualMin != null).map((r) => r.actualMin!));
+}
+function remainShort(eta: number) {
+  const min = Math.round((eta - mock.now.value) / MIN);
+  if (min <= 0) return '快乾了';
+  const h = Math.floor(min / 60), m = min % 60;
+  return h ? `還要 ${h} 小時 ${m} 分` : `還要 ${m} 分`;
+}
 
 // A session the clip started by itself has no garment yet: it is drawn as a plain shirt named 未指定衣物
 // (same layout), and 更換衣物 becomes 選擇衣物.
@@ -289,8 +304,32 @@ const items = computed(() => mock.state.sessions.flatMap((session) => {
   } else {
     ({ moist, dryTime, done, almost, overdue, estimated, collecting, source, sourceText } = liveView(session, t, settings.prediction_enabled));
   }
+  // Earliest / latest around the drying time; with no estimate at all (no garment picked) a rough time
+  // from how long past clothes took.
+  let low: number | null = null, high: number | null = null, rough = false;
+  if (!done) {
+    if (dryTime !== null) {
+      const ratios = ratiosFor(session.demo);
+      const range = ratios && etaRange(dryTime, t, ratios);
+      if (range) ({ low, high } = range);
+    } else {
+      const r = roughFor(session.demo);
+      if (r) {
+        dryTime = session.startedAt + r.mid * MIN; low = session.startedAt + r.low * MIN; high = session.startedAt + r.high * MIN;
+        rough = true; source = 'rough'; sourceText = '通用估計';
+        overdue = !almost && dryTime <= t;
+      }
+    }
+  }
+  // Dryness for the ten blocks: the prediction's remaining moisture, else the share of the expected time passed.
+  const byTime = !done && moist == null && dryTime !== null && dryTime > session.startedAt;
+  const dryness = done ? 100 : moist != null ? 100 - moist
+    : byTime ? Math.min(99, Math.max(0, Math.round(((t - session.startedAt) / (dryTime! - session.startedAt)) * 100))) : null;
+  const blockLabel = done ? '已乾' : almost ? '差不多乾了' : dryness === null ? (collecting ? '收集資料中…' : '還不知道幾點會乾')
+    : byTime || estimated || rough ? '乾燥中（估計）' : '乾燥中…';
+  const blockRemain = done || dryTime === null ? '' : overdue ? '已超過預計時間' : remainShort(dryTime);
   return [{
-    session, garment, clip, unassigned, moist, dryTime, estimated, collecting, source, sourceText,
+    session, garment, clip, unassigned, moist, dryTime, estimated, collecting, source, sourceText, low, high, dryness, blockLabel, blockRemain,
     dryText: done ? '已乾' : almost ? '差不多乾了' : dryTime === null ? '—' : clock(dryTime),
     remainText: done ? '已乾，可以收了' : almost ? '差不多乾了，夾子附近可能還有點濕' : dryTime === null ? '選擇衣物後才有預計時間'
       : overdue ? '已超過預計時間，請確認' : `約 ${minutesText((dryTime - t) / MIN)}`,
@@ -360,20 +399,6 @@ async function finish(how: 'dry' | 'early' | 'cancel') {
   if (await mock.endSession(cur.value.session.id, how)) closePanel();
 }
 
-// Real sessions have no moisture curve here; the weight curve with the prediction is on the record page.
-const curveNote = computed(() => {
-  const c = cur.value;
-  if (!c) return '';
-  if (c.unassigned && c.source === 'baseline') return '衣夾偵測到掛上濕衣服，自動開始了這次晾衣。還沒選擇衣物，所以沒有預計乾燥時間；乾了的時候仍會自動判斷並提醒。';
-  if (c.source === 'baseline') return c.collecting
-    ? '剛開始晾，預測服務收集約 10 分鐘的重量資料後，預計乾燥時間和剩餘水分會改成依感測資料即時更新。'
-    : settings.prediction_enabled
-      ? '目前沒有即時預測（預測服務沒有在執行，或這支衣夾沒有重量校正），預計乾燥時間是依這件衣物過去的乾燥時間（沒有紀錄時用材質）的起始估計。'
-      : '即時預測已在設定關閉，預計乾燥時間是依這件衣物過去的乾燥時間（沒有紀錄時用材質）的起始估計。';
-  return c.estimated
-    ? '這件衣物還沒有紀錄也沒量乾重，預計乾燥時間由模型估算，剩餘水分是依時間推算的估計值。到衣物詳細頁量乾重，之後會更準。'
-    : '預計乾燥時間和剩餘水分由重量即時推算（EKF），每分鐘更新。';
-});
 const realNote = computed(() => settings.prediction_enabled
   ? '預計乾燥時間與剩餘水分由預測服務依重量即時更新，預測服務沒有資料時用這件衣物過去的乾燥時間估算。'
   : '即時預測已關閉，預計乾燥時間依這件衣物過去的乾燥時間估算（第一次晾用材質預設值）。');
@@ -434,9 +459,13 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 </script>
 
 <style scoped>
-.hero { background: var(--sf); border-bottom: 1px solid var(--bd); }
+/* The sky (HomeSky, backdrop) fills the hero behind everything (z-index -1 inside this stacking context).
+   The information column sits on a mostly opaque panel so the text stays readable on any sky. */
+.hero { --glass: color-mix(in srgb, var(--sf) 92%, transparent); position: relative; isolation: isolate; overflow: hidden; background: var(--sf); border-bottom: 1px solid var(--bd); }
+.hero-sky { z-index: -1; }
 .hero-inner { max-width: 1320px; margin: 0 auto; padding: 36px 24px 24px; display: flex; flex-direction: column; gap: 24px; }
 .hero h1 { font-size: 1.75rem; }
+.page-head h1 { align-self: flex-start; padding: 4px 18px; border-radius: 999px; background: var(--glass); }
 .stage { display: flex; flex-wrap: wrap; align-items: center; gap: 40px 64px; min-height: 620px; }
 .carousel { flex: 1 1 520px; min-width: 0; position: relative; }
 /* Scales with the garment (60 of its 370 units) so the line always runs through the hanger hook. */
@@ -452,7 +481,8 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .dots span { display: block; width: 8px; height: 8px; border-radius: 4px; background: var(--bd2); transition: width 0.3s; }
 .dots span.on { width: 28px; background: var(--ac); }
 
-.side { flex: 1 1 420px; min-width: 0; align-self: flex-start; }  /* top-aligned, not centred */
+.side { flex: 1 1 420px; min-width: 0; align-self: flex-start; padding: 24px; border-radius: 20px; background: var(--glass);
+  border: 1px solid color-mix(in srgb, var(--bd) 70%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }  /* top-aligned, not centred */
 .view { display: flex; flex-direction: column; gap: 32px; }
 .actions { display: flex; align-items: center; gap: 12px; }
 .more { position: relative; }
@@ -485,7 +515,9 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 /* Every tile keeps one line and a fixed line height whatever the data is, so switching
    garments never moves the layout (NONE / 無數據 use the same size as real values). */
 .tile--dry { display: flex; align-items: center; gap: 8px; }
-.tile-main { flex: 1; min-width: 0; }
+.tile-main { flex: 1; min-width: 0; container-type: inline-size; }
+/* No room for the source tag next to the label: leave it out rather than cut it in half. */
+@container (max-width: 175px) { .src { display: none; } }
 .tile-more { flex: 0 0 auto; width: 44px; height: 44px; margin-right: -8px; display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--tx2); cursor: pointer; }
 .tile-more:hover { background: var(--bg); color: var(--tx); }
 .ov-dialog { width: min(440px, calc(100vw - 32px)); margin: auto; padding: 0; border: 1px solid var(--bd2); border-radius: 20px; background: var(--sf); color: var(--tx); }
@@ -498,8 +530,6 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 14px 16px; border-radius: 12px; background: var(--sf2); }
 .facts dt { color: var(--mu); }
 .facts dd { margin: 0; font-size: 1.25rem; font-weight: 700; text-align: right; }
-.no-curve { height: 320px; box-sizing: border-box; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 24px; border-radius: 14px; border: 1px dashed var(--bd2); color: var(--tx2); }
-.no-curve p { flex: 1 1 360px; }
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .tile { padding: 22px 24px; border-radius: 14px; background: var(--sf2); }
 .big { display: block; font-size: 2rem; font-weight: 700; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -535,17 +565,7 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
 .idle-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
 .idle-title { font-size: 2.25rem; font-weight: 900; line-height: 1.2; }
 
-.more-link { align-self: center; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; font-size: 0.9375rem; color: var(--mu); text-decoration: none; }
-
-.curve-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
-.curve-head h2 { flex: 1 1 240px; }
-.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; font-size: 0.9375rem; color: var(--tx2); }
-.legend span { display: inline-flex; align-items: center; gap: 8px; }
-.sw { display: inline-block; width: 22px; height: 0; }
-.sw.solid { border-top: 3px solid var(--ac); }
-.sw.dash { border-top: 3px dashed var(--wa); }
-.sw.thr { border-top: 2px dashed var(--mu); }
-.curve-scroll { overflow-x: auto; }
+.more-link { align-self: center; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 999px; background: var(--glass); font-size: 0.9375rem; color: var(--tx2); text-decoration: none; }
 
 .lower { display: flex; flex-wrap: wrap; gap: 24px; }
 .grow { flex: 1 1 380px; }
@@ -583,12 +603,13 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
   .track-wrap :deep(.garment) { width: auto; max-width: 100%; height: 100%; aspect-ratio: 300 / 370; }
   .dots { flex: 0 0 auto; margin-top: 0; }
   .dots button { height: 36px; }
-  .side { align-self: stretch; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }  /* full height so tall panels scroll inside */
-  .view { gap: clamp(12px, 3vh, 36px); }
+  .side { scrollbar-width: thin; align-self: stretch; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: clamp(14px, 2.4vh, 24px) 24px; margin-bottom: clamp(12px, 2.4vh, 24px); }  /* full height so tall panels scroll inside */
+  .hero-sky { inset: 0; }
+  .view { gap: clamp(10px, 2.1vh, 32px); }
   .actions .ui-btn { min-height: clamp(36px, 5vh, 44px); }
   .name { font-size: clamp(1.75rem, 4.6vh, 3rem); }
   .tiles { gap: clamp(10px, 1.8vh, 16px); }
-  .tile { padding: clamp(10px, 2vh, 22px) 24px; }
+  .tile { padding: clamp(8px, 1.6vh, 22px) 24px; }
   .big { font-size: clamp(1.375rem, 3.4vh, 2rem); }
   .alert-slot { height: clamp(56px, 7vh, 92px); }
   .alert { padding: 6px 20px; }
@@ -604,17 +625,27 @@ const availableClips = computed(() => mock.devices.value.filter((d) => !mock.act
   .alert { font-size: 0.9375rem; line-height: 1.35; }
 }
 
-/* Phones scroll naturally, so the 往下查看更多 hint is only for desktop. */
+/* Tablets and phones scroll naturally (no 往下查看更多 hint): the sky is a picture at the top of the page with
+   the garment on it, and the information sheet starts at its bottom edge and runs to the full width. */
 @media (max-width: 900px) {
+  .hero { --pad: 24px; }
   .more-link { display: none; }
+  .hero-inner { padding-bottom: 0; }
+  .page-head h1 { padding: 0; background: none; }
+  .stage { display: grid; grid-template-columns: minmax(0, 1fr); align-items: stretch; gap: 0; min-height: 0; }
+  .stage .hero-sky { position: static; grid-area: 1 / 1; margin: 0 calc(-1 * var(--pad)); width: auto; height: 100%; aspect-ratio: auto; }
+  .carousel { grid-area: 1 / 1; padding-bottom: 20px; }
+  .track-wrap :deep(.garment) { max-width: min(320px, 56vw); }
+  .side { grid-area: 2 / 1; align-self: stretch; margin: -16px calc(-1 * var(--pad)) 0; padding: 20px var(--pad) 28px;
+    border-radius: 24px 24px 0 0; border-width: 1px 0 0; }
 }
 
 /* Phones: one column, the status and its numbers within the first screen. The garment shrinks
    (the clothesline scales with it), tiles and type get tighter, buttons share the width. */
 @media (max-width: 640px) {
-  .hero-inner { padding: 20px 16px 16px; gap: 16px; }
+  .hero { --pad: 16px; }
+  .hero-inner { padding: 20px 16px 0; gap: 16px; }
   .hero h1 { font-size: 1.25rem; }
-  .stage { min-height: 0; gap: 16px; }
   .track-wrap :deep(.garment) { max-width: min(220px, 58vw); }
   .stage--idle .track-wrap :deep(.garment) { max-width: 150px; }
   .dots { margin-top: 0; }

@@ -9,7 +9,7 @@
         <span>智慧衣夾</span>
       </router-link>
 
-      <nav v-if="devMode" aria-label="主選單" class="nav">
+      <nav aria-label="主選單" class="nav">
         <router-link v-for="item in items" :key="item.to" :to="item.to" class="nav-item"
           :class="{ active: item.match(route.path) }" :aria-current="item.match(route.path) ? 'page' : undefined">{{ item.label }}</router-link>
       </nav>
@@ -47,7 +47,7 @@
             </button>
           </div>
 
-          <nav v-if="devMode" aria-label="主選單" class="drawer-nav">
+          <nav aria-label="主選單" class="drawer-nav">
             <router-link v-for="item in items" :key="item.to" :to="item.to" class="drawer-item"
               :class="{ active: item.match(route.path) }" :aria-current="item.match(route.path) ? 'page' : undefined">{{ item.label }}</router-link>
           </nav>
@@ -81,7 +81,7 @@ import { logout } from '../composables/useAuth';
 import { useDevMode } from '../composables/useDevMode';
 
 const route = useRoute();
-// Without 開發者模式 there is only the home page (and 設定), so no page links.
+// Everyone gets 總覽, 衣物管理 and 戶外天氣; 開發者模式 adds the device and air history pages.
 const { devMode } = useDevMode();
 const { isLight, toggle } = useTheme();
 const themeLabel = computed(() => (isLight.value ? '切換為深色模式' : '切換為亮色模式'));
@@ -116,14 +116,14 @@ const LOGOUT = 'M10 5H5v14h5M14 8l4 4-4 4M18 12H9';
 
 // Clip detail (/clips/:id) and air box detail (/devices/:id) both live under 設備狀況;
 // garments and drying records (/garments…, /sessions…) under 衣物管理.
-const items = [
+const ALL_ITEMS = [
   { to: '/', label: '總覽', match: (p: string) => p === '/' || p === '/start' },
-  { to: '/simple', label: '簡易首頁', match: (p: string) => p === '/simple' },
-  { to: '/devices', label: '設備狀況', match: (p: string) => p.startsWith('/devices') || p.startsWith('/clips/') },
+  { to: '/devices', label: '設備狀況', dev: true, match: (p: string) => p.startsWith('/devices') || p.startsWith('/clips/') },
   { to: '/garments', label: '衣物管理', match: (p: string) => p.startsWith('/garments') || p.startsWith('/sessions') },
   { to: '/weather', label: '戶外天氣', match: (p: string) => p === '/weather' },
-  { to: '/history', label: '空氣歷史', match: (p: string) => p === '/history' },
+  { to: '/history', label: '空氣歷史', dev: true, match: (p: string) => p === '/history' },
 ];
+const items = computed(() => ALL_ITEMS.filter((i) => devMode.value || !i.dev));
 </script>
 
 <style scoped>
