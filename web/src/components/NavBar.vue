@@ -130,16 +130,18 @@ const items = computed(() => ALL_ITEMS.filter((i) => devMode.value || !i.dev));
 .header { background: var(--hdr); border-bottom: 1px solid var(--bd); }
 .bar { max-width: 1320px; margin: 0 auto; padding: 0 24px; display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 32px; min-height: 64px; }
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--tx); font-weight: 900; font-size: 1.125rem; letter-spacing: 0.04em; }
-.brand svg { color: var(--ac); }
+.brand svg { color: var(--water); }
 .nav { display: flex; flex-wrap: wrap; align-items: stretch; }
-.nav-item { display: flex; align-items: center; padding: 0 18px; min-height: 64px; text-decoration: none; color: var(--tx2); border-bottom: 3px solid transparent; }
+.nav-item { display: flex; align-items: center; padding: 0 18px; min-height: 64px; text-decoration: none; color: var(--tx2); border-bottom: 3px solid transparent;
+  transition: color 0.2s ease, border-color 0.2s ease; }
 .nav-item:hover { color: var(--tx); }
-.nav-item.active { color: var(--tx); font-weight: 700; border-bottom-color: var(--ac); }
+.nav-item.active { color: var(--tx); font-weight: 700; border-bottom-color: var(--water); }
 .actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 0.875rem; color: var(--tx2); padding: 10px 0; }
-.icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--bd); background: transparent; color: var(--tx); cursor: pointer; text-decoration: none; }
+.icon-btn { width: 44px; height: 44px; display: grid; place-items: center; border: 1px solid var(--bd); background: var(--sf2-clear); color: var(--tx); cursor: pointer; text-decoration: none;
+  transition: background-color 0.2s ease, border-color 0.2s ease; }
 .icon-btn:hover { background: var(--sf2); }
 .menu-btn { display: none; }
-
+/* Over the sky: no solid block and no line. A translucent, blurred bar with a soft shadow under it. */
 /* Mobile drawer */
 .backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.5); }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 101; width: min(300px, 82vw); display: flex; flex-direction: column;
@@ -151,7 +153,7 @@ const items = computed(() => ALL_ITEMS.filter((i) => devMode.value || !i.dev));
 .drawer-item { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 20px; width: 100%; text-align: left;
   font: inherit; color: var(--tx2); background: transparent; border: 0; border-left: 3px solid transparent; text-decoration: none; cursor: pointer; }
 .drawer-item:hover { color: var(--tx); background: var(--sf2); }
-.drawer-item.active { color: var(--tx); font-weight: 700; border-left-color: var(--ac); }
+.drawer-item.active { color: var(--tx); font-weight: 700; border-left-color: var(--water); }
 
 .fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
