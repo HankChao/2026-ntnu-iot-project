@@ -24,7 +24,8 @@
       </template>
     </template>
 
-    <g class="drift"><ellipse cx="70" cy="40" rx="42" ry="14" :fill="colors.cloud" /><ellipse cx="100" cy="32" rx="26" ry="14" :fill="colors.cloud" /></g>
+    <!-- behind a page the first cloud moves right, off the heading in the top-left corner -->
+    <g :transform="backdrop ? 'translate(150 10)' : undefined"><g class="drift"><ellipse cx="70" cy="40" rx="42" ry="14" :fill="colors.cloud" /><ellipse cx="100" cy="32" rx="26" ry="14" :fill="colors.cloud" /></g></g>
     <g v-if="weather !== 'sun'" class="drift slow">
       <ellipse cx="300" cy="50" rx="58" ry="19" :fill="colors.cloud" /><ellipse cx="282" cy="36" rx="32" ry="18" :fill="colors.cloud" />
       <ellipse cx="190" cy="36" rx="34" ry="12" :fill="colors.cloud" />
@@ -92,6 +93,7 @@
 // shirt (its colour and face follow how dry it is) or, with nothing hanging, the empty pegs.
 import { computed } from 'vue';
 import type { DayPart } from '../../utils/dryingDay';
+import { SKY } from './sky';
 
 export type SkyWeather = 'sun' | 'cloud' | 'rain';
 const props = withDefaults(defineProps<{
@@ -104,12 +106,6 @@ const props = withDefaults(defineProps<{
   backdrop?: boolean;
 }>(), { showPercent: true, uid: 'home', backdrop: false });
 
-const SKY: Record<DayPart, { top: string; bottom: string; grass: string }> = {
-  dawn: { top: '#9FB8D9', bottom: '#F7CDB4', grass: '#AFC79E' },
-  day: { top: '#9CCBEB', bottom: '#D8ECF8', grass: '#B9D6A8' },
-  dusk: { top: '#6A6FA8', bottom: '#F4A57A', grass: '#8FA07E' },
-  night: { top: '#1C2840', bottom: '#34466A', grass: '#3E5245' },
-};
 const SUN: Record<Exclude<DayPart, 'night'>, { x: number; y: number; color: string }> = {
   dawn: { x: 70, y: 236, color: '#FFC48A' },
   day: { x: 326, y: 44, color: '#FFD27A' },
@@ -118,11 +114,11 @@ const SUN: Record<Exclude<DayPart, 'night'>, { x: number; y: number; color: stri
 // Behind a page the sun stays inside the top of the picture (a wide screen crops the bottom) and left of the
 // right-hand column, which covers the right.
 const SUN_BG: typeof SUN = {
-  dawn: { x: 120, y: 150, color: '#FFC48A' },
-  day: { x: 150, y: 48, color: '#FFD27A' },
-  dusk: { x: 130, y: 150, color: '#FF8A5C' },
+  dawn: { x: 120, y: 105, color: '#FFC48A' },
+  day: { x: 150, y: 56, color: '#FFD27A' },
+  dusk: { x: 130, y: 105, color: '#FF8A5C' },
 };
-const DROPS = Array.from({ length: 14 }, (_, i) => ({ x: 14 + i * 27 + (i % 3) * 6, dur: +(1.1 + (i % 4) * 0.15).toFixed(2), delay: +((i * 0.37) % 1.2).toFixed(2) }));
+const DROPS = Array.from({ length: 14 }, (_, i) => ({ x: 14 + i * 27 + (i % 3) * 6, dur: +(2.2 + (i % 4) * 0.3).toFixed(2), delay: +((i * 0.61) % 2.4).toFixed(2) }));
 const PEGS = [60, 110, 160, 230, 280, 330].map((x) => ({ x, y: Math.round(86 + 15 * (1 - ((x - 195) / 175) ** 2) - 4) }));
 
 function blend(a: string, b: string, k: number) {
@@ -160,7 +156,7 @@ const label = computed(() => (props.dryness === null ? '空的曬衣繩' : `晾�
 .drift.slow { animation-duration: 24s; }
 .twinkle { animation: twinkle 3.5s ease-in-out infinite; }
 .twinkle.slow { animation-duration: 5s; }
-.drop { animation: rain 1.2s linear infinite; }
+.drop { animation: rain 2.4s linear infinite; }
 .drip { animation: drip 2.6s ease-in infinite; }
 .drip.slow { animation-duration: 3.4s; }
 @keyframes sway { 0%, 100% { transform: rotate(-1.5deg); } 50% { transform: rotate(1.5deg); } }
